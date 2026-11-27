@@ -19,8 +19,8 @@ What names look like
                        Scribe, Proctor  ("Brotherhood Paladin" -> "Paladin Max")
   Railroad ........... "Agent Ian"
   Triggermen ......... "Triggerman Cole" / "Triggerwoman Mia"
-  Raiders ............ prefix by NPC level: Raider (1–8), Marauder (9–20),
-                       Psycho (21–29), Lunatic (30+)
+  Raiders / Forged / Rust Devils ... prefix by NPC level: Raider (1–8),
+                       Marauder (9–20), Psycho (21–29), Lunatic (30+)
                        "Raider Scum" lvl 4 -> "Raider Ava"
                        "Raider Veteran" lvl 39 -> "Lunatic Max"
   Raider bosses ...... "Raider Boss Max" (boss title takes precedence)
@@ -35,8 +35,8 @@ What names look like
                        "Legendary Sergeant Ava", "Legendary Guard Max",
                        "Legendary Paladin Leo", "Legendary Dr. Mia".
                        Plain legendaries: "Legendary Nora".
-  No prefix .......... Forged, Rust Devils, Trappers, Children of Atom,
-                       cultists, residents, citizens, generic scavengers,
+  No prefix .......... Trappers, Children of Atom, cultists, residents,
+                       citizens, generic scavengers,
                        travelers (except Wasteland Traveler trader spawns),
                        drifters, farmers, harbormen, mercenaries, ghouls,
                        SETTLERS, visitors, survivors, workers
@@ -64,15 +64,19 @@ How long names last
   - An NPC keeps its name when you leave and come back.
   - When its cell resets (the game respawns that area), the new NPC there
     gets a new random name.
-  - When an ordinary NPC unloads, its alias membership and OnUnload event
-    registration are released. Its small INN_NameSlot actor value remains so
-    the same name can be restored when it loads again; a cell reset can clear it.
-  - Assigned settlers keep their name alias. If dismissed, the next unload
-    releases the alias and processed marker while retaining the name code.
-  - Dead NPCs release the alias and clear the mod's name code/processed marker.
-  - Previously named Raiders keep their first name and sex when that name is
-    free in the new tier; collisions use the normal allocator. Interrupted
-    moves are retried.
+  - Naming uses a temporary alias assignment. "Clear Names When Removed"
+    is off, so the display name remains on the NPC after the alias reference
+    is removed. No per-NPC OnUnload listener is added.
+  - INN_NameSlot retains the group, sex and name index so the name can be
+    restored if another system or a cell reset changes the display name.
+  - Settlers and SV2 visitors use the same one-shot alias process. Recruitment
+    is still caught by WorkshopParent.WorkshopAddActor and the transient watch
+    timer fallback.
+  - Dead NPCs clear the mod's name code and processed marker. A compatibility
+    handler removes old OnUnload registrations saved by earlier versions.
+  - Raider, Forged and Rust Devil tier migrations preserve first name/sex where
+    possible. A 128-entry recent-name cache avoids immediate repeats; collisions
+    or names repeated after cache rollover are possible.
   - When you return, the name comes back within about a second.
 
 Your other mods
@@ -81,9 +85,9 @@ Your other mods
       * While visiting: "Gunner Visitor", "BOS Scribe Visitor", "Raider Visitor",
         "Minuteman Visitor", "Caravan Guard Visitor", "Resident Visitor",
         "Settler Visitor" etc. get a name like any other NPC.
-      * RECRUITING: the name you saw is the name the settler keeps. While
-        assigned, the name alias survives unloads and cell resets. If dismissed,
-        the alias is released on the next unload but the saved name code remains.
+      * RECRUITING: the name you saw is the name the settler keeps. The
+        name is stored on the actor after the temporary alias is removed; the
+        saved name code can restore it if the display name is displaced.
         The moment you recruit, our
         name replaces the random one SV2 hands out itself (SV2's "Their name
         is: ..." box may still show SV2's name for that one moment).
@@ -126,11 +130,14 @@ Save footprint (0.2.8)
 There are two mod Papyrus scripts: one controller quest instance and one
 short-lived magic-effect script. NPCs do not each receive an attached script.
 The 124 name quests and 12,400 aliases are shared name pools, not 12,400 running
-scripts. Ordinary NPC alias membership and unload registrations are released
-when the reference unloads; the actor-value name code is retained to restore
-the same name later. Settlers keep alias membership while assigned and release
-it after dismissal when they next unload. Dead named NPCs clear our alias, name code and processed marker. Stable skips
-carry only the lightweight processed keyword, without per-actor unload listeners.
+scripts. NPCs are attached to a name alias only for the short assignment
+transaction; Clear Names When Removed is disabled, so the reference keeps its
+name after alias removal. No new per-NPC unload listeners are registered.
+INN_NameSlot and INN_Processed remain the lightweight per-reference save data.
+Dead NPCs clear their code and processed marker. A compatibility hook unregisters
+old listeners persisted by previous releases when those actors unload.
+A 128-entry recent-name cache reduces immediate repeats but is not a global
+uniqueness registry.
 The SV2 watch list is compacted when entries are removed.
 
 The source archive does not include a .fos save, so these are static findings
@@ -154,13 +161,12 @@ before uploading this anywhere public.
 
 Raider naming (0.2.7)
 ---------------------
-Ordinary Raiders receive a level-tier prefix from their NPC level: Raider
-(1–8), Marauder (9–20), Psycho (21–29), Lunatic (30+). Raider Bosses keep
-"Raider Boss". Legendary Raiders keep the Legendary prefix and receive the
-matching tier. Old ordinary and Legendary Raiders keep their first name and
-sex when the same name slot is free in the new tier; collisions use the normal
-allocator. Existing group IDs were not renumbered, and interrupted migrations
-remain retryable.
+Ordinary Raiders, Forged and Rust Devils receive a level-tier
+prefix from NPC level: Raider (1–8), Marauder (9–20), Psycho (21–29), Lunatic
+(30+). Raider Bosses keep "Raider Boss". Legendary tiers follow the same rule.
+Old ordinary / legendary assignments preserve first name and sex where possible;
+the recent-name cache can choose a new index if the old one was used recently.
+Existing group IDs were not renumbered, and interrupted migrations remain retryable.
 
 
 Nuka-World / Traders / crowd throughput (0.2.8)
