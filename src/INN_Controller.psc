@@ -149,6 +149,7 @@ Cell _lastCell          ; the player's cell at the last scan
 Bool _verifyNext        ; next scan also re-checks NPCs we already looked at
 Bool _scanMore          ; current pass stopped before visiting the full nearby list
 Bool _scanBusy          ; arrival/backlog pass: look at the closest NPCs first
+Bool _caseFoldFind      ; Garden of Eden's case-insensitive StrFind is available
 Int _scanCursor         ; rotating index so a failed early NPC cannot starve later ones
 
 Event OnQuestInit()
@@ -201,6 +202,8 @@ Function Setup()
     _lastCell = None
     _verifyNext = True      ; after loading a save, re-check everyone around you once
     _scanBusy = True
+    ; Garden of Eden present? A missing native returns 0, so this stays False.
+    _caseFoldFind = GardenOfEden.StrFind("Raider Scum", "raider") > 0
     If _npcKeyword
         StartTimer(0.5, ScanTimerID)
     Else
@@ -219,7 +222,7 @@ Function Setup()
         If firstNameQuest
             firstNameQuestRunning = firstNameQuest.IsRunning()
         EndIf
-        Debug.Trace("[INN] started 0.3.0: cloak=" + (cloak != None) + " playerHasCloak=" + (cloak != None && player.HasSpell(cloak)) + " keyword=" + (_processed != None) + " slotAV=" + (_slotAV != None) + " SV2=" + (_sv2Original != None) + " MinutemenFaction=" + (_minutemenFaction != None) + " NukaWorldFactions=" + (_disciplesFaction != None && _operatorsFaction != None && _packFaction != None && _hubologistFaction != None) + " nameQuestCache=" + (_cachedNameQuest != None) + " nameQuest0Running=" + firstNameQuestRunning)
+        Debug.Trace("[INN] started 0.3.0: cloak=" + (cloak != None) + " playerHasCloak=" + (cloak != None && player.HasSpell(cloak)) + " keyword=" + (_processed != None) + " slotAV=" + (_slotAV != None) + " SV2=" + (_sv2Original != None) + " MinutemenFaction=" + (_minutemenFaction != None) + " NukaWorldFactions=" + (_disciplesFaction != None && _operatorsFaction != None && _packFaction != None && _hubologistFaction != None) + " caseFoldFind=" + _caseFoldFind + " nameQuestCache=" + (_cachedNameQuest != None) + " nameQuest0Running=" + firstNameQuestRunning)
     EndIf
 EndFunction
 
@@ -1615,7 +1618,15 @@ Bool Function IsPersonRace(Actor akActor)
     Return n == "Human" || n == "Ghoul"
 EndFunction
 
+; Case-insensitive on purpose. The Papyrus VM keeps one case-insensitive cache
+; for every string, so a literal like "Raider" can reach native code spelled
+; "raider" when some plugin's record used that spelling first; StringUtil.Find
+; is case-sensitive and then misses "Raider Scum" (seen in a real log: every
+; vanilla raider got a plain name). Garden of Eden's StrFind ignores case.
 Bool Function Has(String asText, String asWord)
+    If _caseFoldFind
+        Return GardenOfEden.StrFind(asText, asWord) > 0
+    EndIf
     Return StringUtil.Find(asText, asWord) >= 0
 EndFunction
 
