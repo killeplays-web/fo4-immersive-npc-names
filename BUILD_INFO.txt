@@ -1,0 +1,250 @@
+Immersive NPC Names - build notes (current source: 0.2.8 Alpha)
+=============================================
+Status: 0.2.8 scripts and ESP rebuilt; Papyrus compilation and in-game testing
+were not available in this environment.
+The current plugin is reproducible from tools/build_inn.py and is checked by
+tools/validate_inn.py: all 124 name quests, 12,400 aliases and 12,400 display-name
+links resolve, and the ESP carries exactly the two intended script attachments.
+Please still open ImmersiveNPCNames.esp in xEdit and run "Check for Errors".
+
+Compile (F4SE .psc before vanilla; Baka for StringUtil):
+  The GitHub workflow copies imports/Base, imports/Libs, imports/F4SE and src
+  into one import folder, then compiles src/INN_Controller.psc and
+  src/INN_ApplyEffect.psc to Data/Scripts. Run tools/validate_inn.py first.
+  The workflow is the maintained build path; older direct commands in this
+  file are historical and superseded.
+
+Plugin contents (regular plugin; too many records to ESL-flag):
+  0x800 QUST INN_ControllerQuest   script INN_Controller, adds the cloak
+  0x801 KYWD INN_Processed         "already looked at" tag
+  0x802 MGEF INN_ApplyEffect       script effect, fire-and-forget, touch
+  0x803 SPEL INN_ApplySpell        conditions: HasKeyword(INN_Processed)==0, GetDead==0, HasMagicEffect(INN_ApplyEffect)==0 (5 s effect)
+  0x804 MGEF INN_CloakEffect       cloak, applies 0x803
+  0x806 AVIF INN_NameSlot          stores each NPC's name number until its cell resets
+  0x805 SPEL INN_CloakAbility      ability on player, radius 400
+  0x810.. 104 QUST INN_Names_<Group>_<M|F> legacy name pools (groups 0..51)
+  0x4000.. 20 QUST appended add-on name pools (groups 52..61)
+          124 name quests × 100 RefCollectionAliases each, each with a
+          display-name MESG; no alias scripts
+  0x880.. 12400 MESG              the display names
+
+To change names, prefixes or counts: edit Tools/names.txt or the GROUPS
+table in Tools/build_inn.py, run
+  python build_inn.py names.txt ImmersiveNPCNames.esp
+and keep NameCount(), LegendaryGroup() and the group numbers in INN_Controller.psc
+in sync.
+
+Things to watch in the first test
+---------------------------------
+- Cloak radius: magnitude 400 is assumed to be feet. If NPCs only get
+  names when very close (or very far), change EFIT magnitude in 0x805.
+- If no one is ever renamed: check Papyrus.0.log for "[INN]" errors and
+  confirm the player has the INN_CloakAbility (console: player.hasspell
+  <id>).
+
+Name memory (0.1.6)
+-------------------
+Each named NPC stores a number in the INN_NameSlot actor value
+(1 + group*1000 + sex*100 + name index). On unload the NPC leaves its name
+slot (no persistence). When it loads again the number brings back the same
+name. A cell reset discards the NPC's changed data, including this value,
+so the reset NPC is named fresh. Needs in-game confirmation that cell
+resets clear script-set actor values on non-persistent NPCs (expected).
+
+Legendary names (0.1.6) - please check in game
+----------------------------------------------
+It is not confirmed how the game adds "Legendary" to an enemy's name. The
+mod recognises both "Legendary <name>" base names and a "Legendary" prefix
+added on top. If you ever see "Legendary Legendary Raider Max", the game adds
+the prefix itself: tell me and the legendary groups will drop their own
+"Legendary" word.
+
+
+0.2.0 changes (scripts only, ImmersiveNPCNames.esp is unchanged)
+----------------------------------------------------------------
+1. Race gate: Consider() now returns for anything that is not a Human or Ghoul
+   BEFORE classifying. 0.1.6 only excluded names containing Synth/Courser/Feral/
+   Super Mutant, so "Guard Dog", "Pet Dog Visitor", "Gunner Sentry Bot",
+   "Brotherhood Mr Gutsy", "Deathclaw Visitor"... matched a prefix group and got
+   a human name.
+2. Settlement Visitors 2 recruits (IsRecruitedVisitor): an SV2 NPC (base has
+   VisitorOriginalNPCKeyword, local id 0xAF9 in SettlementVisitors2.esm) whose
+   WorkshopNPCScript.workshopID >= 0. SV2's Recruit() ends in
+   AddPermanentActorToWorkshopPUBLIC, which sets that id.
+   - OnUnload: a recruit is never removed from its slot or released.
+   - Watch/OnTimer: visitors we named are watched (3 s timer, runs only while
+     someone is watched). When one is recruited, ForceName() leaves and rejoins
+     its slot so our name replaces the one SV2's RenameActor applied.
+   - Consider(): a recruit with no name slot gets one random plain name (and
+     it is permanent). SV2 names (not the base name) are ignored for recruits.
+3. AddToSlot() has a new argument: recruits are not registered for OnUnload.
+
+SV2 internals this relies on (read from the compiled Visitors.pex):
+  Recruit() -> removes VisitorNPCKeyword, calls RenameActor(), then
+  AddPermanentActorToWorkshopPUBLIC. RenameActor() picks a random name MESG and
+  calls AddTextReplacementData("VisitorActualName") + PlaceHolderAlias.ApplyToRef.
+
+In-game test list (please run, then send Papyrus.0.log lines containing [INN]):
+  A. Visit a settlement with visitors. Visitor shows an INN name (no dogs/robots).
+  B. Recruit one. Within ~3 s it should show the same name it had as a visitor
+     (log: "[INN] recruited visitor keeps name: ...").
+  C. Leave, wait, return, and save/load. Name must be unchanged.
+  D. A settler you recruited earlier: get within ~120 m. It should get a plain
+     first name once, and keep it after C.
+  E. If a recruit still shows SV2's name instead of ours, tell me: it means
+     the engine kept SV2's alias name data and I need another approach.
+  F. NPCs Travel: caravans get names, their dogs/robots keep original names.
+Not compiled or run in game (no Papyrus compiler in the build environment).
+
+
+0.2.1 fixes
+-----------
+1. INN_Controller.psc did not compile: IsRecruitedVisitor() read
+   WorkshopNPCScript.workshopID directly, but that is a script variable, not a
+   property. It now calls GetWorkshopID(). If you compiled 0.2.0 and only got
+   INN_ApplyEffect.pex, this is why nothing was named.
+2. Plugin: the cloak effect (0x804) no longer has the "No Magnitude" flag. The
+   cloak's magnitude is its radius (400), so the flag could shrink it to 0.
+3. Settlers: every settler (vanilla or recruited SV2 visitor; anyone with a
+   workshop id) keeps ONE name for good:
+   - a visitor we named keeps that exact name when recruited;
+   - a settler without one of our names (already recruited before, generic,
+     or named by SV2/Immersive Settlers) gets one plain first-name roll that
+     sticks, replacing the other mod's name;
+   - settlers are never released from their name slot.
+   Recruits are caught instantly through WorkshopParent's WorkshopAddActor
+   event (sent right after SV2's Recruit() renamed the visitor). The 3 s watch
+   timer and OnUnload stay as fallbacks.
+4. Diagnostics (DebugLog, on for the alpha): Papyrus.0.log now shows
+   "[INN] started ..." on load, plus one "[INN] named ..." or "[INN] skip ...
+   <reason>" line for every NPC the cloak touches. Send me those lines.
+
+
+0.2.2: NPC scan
+---------------
+In-game test of 0.2.1: "[INN] started ... playerHasCloak=True", then nothing:
+the cloak never applied its spell to anyone. NPCs are now found by a scan:
+every 2 s, Game.GetPlayer().FindAllReferencesWithKeyword(ActorTypeNPC
+[Fallout4.esm 0x013794], 6000 units ~ 85 m); up to 12 not-yet-processed NPCs
+per scan go to Consider(). Already-processed NPCs carry INN_Processed and are
+skipped with one HasKeyword call. The log shows "[INN] scan: N NPCs within ...,
+M new" for the first 3 scans after loading and whenever M > 0.
+If N stays 0 with NPCs around you, the ActorTypeNPC form id is wrong.
+
+0.2.3: the scan reacts instead of ticking at a fixed 2 s: right after a save
+loads and on every player location change (Actor.OnLocationChange), 1 s after
+entering a new cell, every 0.5 s while there is a backlog (12+ new NPCs), and
+every 4 s otherwise.
+
+0.2.4: consistency
+------------------
+From the 0.2.3 test log:
+- NPCs tagged INN_Processed by an earlier version but never named were never
+  looked at again (the tag is permanent in the save). Now, after loading a save,
+  on every location change and once after entering a new cell, the scan also
+  re-checks NPCs it already tagged (Repair): a settler without one of our names
+  gets its one roll; a named NPC whose name dropped off gets it back.
+- NPCs still showing OUR name were skipped as "already renamed" ('Triggerman
+  Wyatt', 'Matthew' the Bodyguard): Consider() now checks the saved name number
+  before the "renamed by someone else" test.
+- Duplicate names in one group ("Jayden" twice): a new roll tries several names
+  and keeps the least used one.
+- Scan radius 6000 -> 10000 units (~140 m), so NPCs are named before you can
+  read their names.
+
+
+0.2.5: reliability and save-footprint pass
+------------------------------------------
+1. Retry safety: transient actor-base/display-name failures no longer receive
+   INN_Processed. The name code is written before alias attachment, and the
+   assignment is committed only after RefCollectionAlias.Find confirms the actor
+   is in the expected slot. Failed attachment rolls the reference back cleanly.
+2. Recovery: repair checks both display-name loss and missing alias membership.
+   Old processed-but-unnamed saves are reconsidered. An invalid saved slot code
+   is discarded only while the actor still has its untouched base name.
+3. Scan fairness: a rotating cursor and 64-reference inspection limit prevent
+   early transient failures from starving later NPCs. Verification passes now
+   continue over timer ticks until the full nearby list is inspected. New NPC
+   work remains capped at 12 per scan.
+4. Name allocation: every slot in the 100-name pool is searched from a random
+   start. A new unique name is selected whenever one remains; only after the pool
+   is full does the allocator reuse a least-used name. Missing aliases are not
+   mistaken for free names.
+5. Save cleanup: named NPCs receive an unload hook so alias membership and the
+   remote-event registration are released when their references unload. Dead
+   named actors also clear the name actor value. Stable skips keep only the
+   lightweight INN_Processed keyword; they do not receive per-actor event
+   registrations. Repair passes can reconsider them after load/location changes.
+   Settlers keep alias membership and the unload hook while assigned; dismissal
+   is detected on the next unload and releases membership while preserving code.
+6. Watch-list hygiene: SV2 watch capacity grows in 16-entry blocks to 128 and
+   shrinks after entries are removed. The WorkshopAddActor custom event remains
+   the primary recruitment hook.
+7. Added tools/validate_inn.py and wired it into CI before Papyrus compilation.
+   It checks plugin record IDs, alias counts/indexes, unique EDIDs, all 10,400
+   alias-to-MESG links, and exact VMAD/script-source correspondence.
+
+Save audit limitation: no Fallout 4 .fos save was part of the uploaded archive.
+The notes above describe the script's intended save footprint; they do not
+certify that a particular existing save has no orphaned Papyrus instances.
+
+
+0.2.6: travelling Minutemen / visitor eligibility
+--------------------------------------------------
+1. Removed the broad `IsEssential() || IsQuestItem()` skip for generic Human/Ghoul actors. This was capable of rejecting non-unique Minutemen spawned by radiant/travel/visitor systems before their group was classified. `ActorBase.IsUnique()` remains the unique-NPC safeguard; children, companions and non-person races remain excluded.
+2. Resolve Fallout4.esm `MinutemenFaction` (FormID 00068043) and use `Actor.IsInFaction()` to identify Minutemen even if a visitor's display label omits the faction name. Text checks remain as fallback if another plugin changes faction membership.
+3. SV2-marked visitor bases can be renamed even when SV2 has already changed their displayed name to its visitor label. Minutemen visitor/travel/patrol/recruit labels are also recognized; unrelated custom names on non-SV2 actors remain protected. Old processed actors are reconsidered during the load/location verification pass.
+
+Static audit scope: the supplied archive has no `.fos` save. The plugin has 104 name-pool quests, 10,400 aliases and 10,400 alias-to-MESG links; every name message is referenced. It has exactly two script attachments (INN_Controller on the controller quest and INN_ApplyEffect on the short magic effect). The archive's imports are compile-time `.psc` dependencies; only those two scripts are compiled for runtime packaging. Actual Papyrus VM instances, event registrations and change forms in a specific save cannot be confirmed without that save file.
+
+
+0.2.7: level-based Raider name tiers
+------------------------------------
+1. Added Raider, Marauder, Psycho and Lunatic prefixes using the spawned NPC's
+   own level: levels 1–8, 9–20, 21–29 and 30+ respectively. These ranges group
+   the vanilla Raider variant levels (1, 4, 9, 14, 21, 30 and 39) into four
+   ascending name tiers.
+2. Raider Bosses retain the existing `Raider Boss` prefix. Legendary Raiders
+   retain `Legendary` and receive the matching tier (`Legendary Raider`,
+   `Legendary Marauder`, `Legendary Psycho`, `Legendary Lunatic`).
+3. Appended groups 45–51 rather than inserting or renumbering the original
+   groups 0–44. The lowest Legendary tier reuses the original group 23.
+4. Save migration: already-named ordinary Raiders (old group 0) and Legendary
+   Raiders (old group 23) move to the new level tier. They retain their
+   first-name/sex/index when free in the new tier; collisions use the normal
+   allocator. The old code remains saved until the new alias is verified, so
+   interrupted migrations retry on the next repair scan.
+5. Compatibility comparison: all 9,097 existing non-header plugin records
+   are byte-for-byte unchanged. Only 14 new QUST and 1,400 new MESG records
+   were added, preserving the old quests, aliases, messages and saved codes.
+6. Rebuilt the plugin: 104 name quests, 10,400 aliases, 10,400 display-name
+   links, 10,512 total records, and zero unreferenced MESG records.
+7. `tools/validate_inn.py` passes the rebuilt plugin/source attachment audit.
+   Papyrus compilation and an in-game check remain outstanding in this
+   environment.
+
+
+0.2.8: Nuka-World factions, global traders, and faster crowd scans
+-------------------------------------------------------------------
+1. Nuka-World faction names are resolved from Operator, Disciple, Pack and
+   Hubologist faction membership (for ambiguous Raider/Gang/Nuka labels) or
+   the actor/base name. The optional faction lookups are limited to those
+   ambiguous labels rather than run for every nearby NPC.
+2. Added Trader and Legendary Trader name pools. Generic Trader, Merchant and
+   Vendor actors receive the Trader prefix anywhere in the game, including
+   Nuka-World; Wasteland Traveler trader spawns are included. Named unique
+   merchants remain excluded.
+3. Caravan Guard classification uses both the displayed name and the leveled
+   actor base, so generic guard labels remain eligible even when a spawn
+   framework changes the visible label. Old Plain Trader/Guard assignments can
+   migrate to the role pool without changing their first name when available.
+4. Nuka faction save migration runs before Raider level migration and handles
+   previous Plain, Raider/Marauder/Psycho/Lunatic and Legendary variants.
+5. Busy crowd scan limits are raised to 48 new NPCs per 0.25-second pass and
+   128 nearby references inspected per pass. Processing remains bounded.
+6. Appended group IDs 52–61; original group IDs 0–51 and all 10,511 records in
+   the previous plugin were preserved byte-for-byte. The new feature set adds
+   20 QUST and 2,000 MESG records (Nuka-World faction + Trader pools).
+7. Rebuilt and validated: 124 name-pool quests, 12,400 aliases, 12,400 linked
+   messages, zero orphan messages, and exactly two script attachments. The
+   Papyrus sources were not compiled and the mod was not tested in-game here.
