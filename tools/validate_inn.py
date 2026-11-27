@@ -131,6 +131,7 @@ def main() -> int:
     quest_alias_count: dict[int, int] = defaultdict(int)
     quest_alias_indices: dict[int, list[int]] = defaultdict(list)
     alias_message_refs: list[tuple[int, int]] = []
+    alias_flags: list[int] = []
 
     for sig, form_id, raw in records:
         if sig == "TES4":
@@ -154,6 +155,10 @@ def main() -> int:
                 if len(payload) != 4:
                     raise ValueError(f"bad ALDN size on QUST {form_id:#x}")
                 alias_message_refs.append((form_id, u32(payload, 0)))
+            elif sig == "QUST" and sub_sig == "FNAM":
+                if len(payload) != 4:
+                    raise ValueError(f"bad alias FNAM size on QUST {form_id:#x}")
+                alias_flags.append(u32(payload, 0))
 
     errors = []
     expected_signatures = {"TES4", "QUST", "KYWD", "MGEF", "SPEL", "AVIF", "MESG"}
@@ -213,6 +218,12 @@ def main() -> int:
         errors.append(f"MESG FormIDs are not the expected contiguous {expected_alias_count:,}-record range")
     if len(alias_message_refs) != expected_alias_count:
         errors.append(f"expected {expected_alias_count} alias display-name links, got {len(alias_message_refs)}")
+    if len(alias_flags) != expected_alias_count:
+        errors.append(f"expected {expected_alias_count} alias flags, got {len(alias_flags)}")
+    if any(flags & 0x20000 for flags in alias_flags):
+        errors.append("one or more name aliases still have Clear Names When Removed enabled")
+    if any(flags != (0x2 | 0x8 | 0x10) for flags in alias_flags):
+        errors.append("name alias flags differ from the expected Optional/Allow Reuse/Allow Dead set")
     if len(set(alias_message_refs)) != len(alias_message_refs):
         errors.append("duplicate (quest, MESG) alias display-name links found")
     message_ids = ids_by_sig["MESG"]
@@ -288,6 +299,12 @@ def main() -> int:
         errors.append("Nuka faction migration does not cover saved Legendary Raider tier groups")
     if not all(token in controller_source for token in ("ScanBusyInterval = 0.25", "ScanMaxPerTick = 48", "ScanInspectMaxPerTick = 128")):
         errors.append("crowd-scan throughput settings are missing or have regressed")
+    if "Function WasRecentlyUsed(Int aiCode)" not in controller_source or "Function NameForCode(Int aiCode)" not in controller_source:
+        errors.append("one-shot alias name persistence / recent-name fallback is missing")
+    if 'RegisterForRemoteEvent(akActor, "OnUnload")' in controller_source or 'RegisterForRemoteEvent(a, "OnUnload")' in controller_source:
+        errors.append("new per-NPC OnUnload registrations must not be added")
+    if "IsRaiderTierName(asName)" not in controller_source or "!IsRaiderTierName(baseName)" not in controller_source:
+        errors.append("Forged/Rust Devil level-tier classification or saved-name migration is missing")
     raider_rank = re.search(r"(?ms)^Int Function RaiderRank\([^\n]*\)\s*(.*?)^EndFunction", controller_source)
     if not raider_rank or not all(token in raider_rank.group(1) for token in
                                   ("aiLevel < 9", "aiLevel < 21", "aiLevel < 30", "Return G_Lunatic")):
