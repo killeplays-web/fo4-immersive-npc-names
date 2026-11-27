@@ -16,7 +16,15 @@ jobs:
 
       - name: Validate plugin forms and references
         run: python tools/validate_inn.py
-
+      - name: Unpack Base.zip
+        shell: pwsh
+        run: |
+          # Base scripts can be committed as imports/Base.zip (one file instead of ~7,900).
+          # The zip holds a Base/ folder, so this recreates imports/Base.
+          if (Test-Path imports/Base.zip) {
+            Expand-Archive imports/Base.zip -DestinationPath imports -Force
+            Write-Host "Unpacked imports/Base.zip"
+          }
       - name: Check imports
         shell: pwsh
         run: |
