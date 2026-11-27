@@ -58,11 +58,11 @@ Int Property HubologistFactionID = 0x0000CC95 AutoReadOnly Hidden
 ;  - otherwise only every ScanIdleInterval seconds, for NPCs walking into range.
 ; (The cloak ability alone never reached anyone in testing; it stays on as a harmless extra.)
 Float Property ScanIdleInterval = 4.0 AutoReadOnly Hidden
-Float Property ScanBusyInterval = 0.25 AutoReadOnly Hidden    ; backlog: keep going
+Float Property ScanBusyInterval = 1.0 AutoReadOnly Hidden     ; backlog: keep going
 Float Property ScanSettleInterval = 1.0 AutoReadOnly Hidden   ; just arrived somewhere
 Float Property ScanRadius = 8000.0 AutoReadOnly Hidden        ; game units, about 112 m; avoid scanning an unnecessarily wide crowd
-Int Property ScanMaxPerTick = 48 AutoReadOnly Hidden          ; larger crowd batch; busy passes run every 0.25 s
-Int Property ScanInspectMaxPerTick = 128 AutoReadOnly Hidden   ; bounds verification work and rotates through large crowds
+Int Property ScanMaxPerTick = 16 AutoReadOnly Hidden          ; 0.2.9: smaller batches, busy passes every 1 s
+Int Property ScanInspectMaxPerTick = 32 AutoReadOnly Hidden    ; bounds verification work per pass (was 128)
 Int Property ScanTimerID = 2 AutoReadOnly Hidden
 
 ; Group numbers (must match Tools/build_inn.py)
@@ -193,7 +193,7 @@ Function Setup()
         If firstNameQuest
             firstNameQuestRunning = firstNameQuest.IsRunning()
         EndIf
-        Debug.Trace("[INN] started 0.2.8: cloak=" + (cloak != None) + " playerHasCloak=" + (cloak != None && player.HasSpell(cloak)) + " keyword=" + (_processed != None) + " slotAV=" + (_slotAV != None) + " SV2=" + (_sv2Original != None) + " MinutemenFaction=" + (_minutemenFaction != None) + " NukaWorldFactions=" + (_disciplesFaction != None && _operatorsFaction != None && _packFaction != None && _hubologistFaction != None) + " nameQuestCache=" + (_cachedNameQuest != None) + " nameQuest0Running=" + firstNameQuestRunning)
+        Debug.Trace("[INN] started 0.2.9: cloak=" + (cloak != None) + " playerHasCloak=" + (cloak != None && player.HasSpell(cloak)) + " keyword=" + (_processed != None) + " slotAV=" + (_slotAV != None) + " SV2=" + (_sv2Original != None) + " MinutemenFaction=" + (_minutemenFaction != None) + " NukaWorldFactions=" + (_disciplesFaction != None && _operatorsFaction != None && _packFaction != None && _hubologistFaction != None) + " nameQuestCache=" + (_cachedNameQuest != None) + " nameQuest0Running=" + firstNameQuestRunning)
     EndIf
 EndFunction
 
@@ -325,13 +325,19 @@ Bool Function Repair(Actor a)
     String shown = a.GetDisplayName()
 
     If IsSettler(a)
-        ; Older builds kept settlers in aliases but did not watch their unload.
-        ; Register now so dismissal can release the alias when the actor unloads.
-        RegisterForRemoteEvent(a, "OnUnload")
+        ; 0.2.9: settlers keep their alias through unloads, so they get no unload
+        ; listener (hundreds of settler unload events used to flood Papyrus).
+        UnregisterForRemoteEvent(a, "OnUnload")
         If code <= 0 || !slot || !inSlot || IsStillBaseName(a, base, shown)
             Return KeepAsSettler(a, base, "repair")
         EndIf
         Return False
+    EndIf
+
+    ; A named non-settler (for example a dismissed settler) releases its alias
+    ; on its next unload.
+    If code > 0 && inSlot
+        RegisterForRemoteEvent(a, "OnUnload")
     EndIf
 
     ; Faction identity takes precedence over Raider level. Older builds could
@@ -883,17 +889,14 @@ Event ObjectReference.OnUnload(ObjectReference akSender)
         Return
     EndIf
     Unwatch(a)
-    Int code = a.GetValue(_slotAV) as Int
-
-    ; Still assigned to a workshop: keep its name slot through unload/reload
-    ; (no new roll). A dismissed actor falls through to the release path below.
-    ActorBase base = a.GetLeveledActorBase()
-    If base && !base.IsUnique() && !a.IsChild() && !a.IsPlayerTeammate() && IsPersonRace(a) && IsSettler(a)
-        KeepAsSettler(a, base, "unloaded as settler")
+    ; Keep this handler cheap: many NPCs unload at once when you leave an area.
+    ; A settler (only actors with the workshop script can be one) keeps its
+    ; alias and name; nothing else to do. Saves made with 0.2.8 still have
+    ; settler listeners: each fires once more and is then gone.
+    If (a as WorkshopNPCScript) && IsSettler(a)
         Return
     EndIf
-
-    RemoveFromSlot(a, code)
+    RemoveFromSlot(a, a.GetValue(_slotAV) as Int)
     Release(a)
 EndEvent
 
@@ -997,8 +1000,10 @@ Bool Function KeepAsSettler(Actor akActor, ActorBase akBase, String asWhy)
         Return False
     EndIf
 
-    ; Only now is the assignment committed. Keep an unload listener so a settler
-    ; removed from the workshop can release this alias on its next cell unload.
+    ; Only now is the assignment committed. Settlers keep the alias through
+    ; unloads, so drop the unload listener AddToSlot added; a dismissed settler
+    ; is picked up by Repair() the next time it loads.
+    UnregisterForRemoteEvent(akActor, "OnUnload")
     Unwatch(akActor)
     MarkProcessed(akActor)
     If DebugLog
