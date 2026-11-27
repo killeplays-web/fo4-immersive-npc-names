@@ -1257,14 +1257,17 @@ Event OnTimer(Int aiTimerID)
         Return
     EndIf
     Bool anyLeft = False
+    ; Walk a snapshot: the calls below wait on other objects, and meanwhile
+    ; Watch()/TrimWatch() in another stack may replace or shrink _watch.
+    Actor[] snapshot = _watch
     Int i = 0
-    While i < _watch.Length
-        Actor a = _watch[i]
+    While i < snapshot.Length
+        Actor a = snapshot[i]
         If a
             If a.IsDeleted() || a.IsDead()
-                _watch[i] = None
+                Unwatch(a)
             ElseIf IsSettler(a)
-                _watch[i] = None
+                Unwatch(a)
                 KeepAsSettler(a, a.GetLeveledActorBase(), "recruited (timer)")
             Else
                 anyLeft = True
