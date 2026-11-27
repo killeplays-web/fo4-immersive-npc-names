@@ -128,7 +128,7 @@ Int Property G_Last = 73 AutoReadOnly Hidden
 
 ; Alpha diagnostics: every decision is written to Papyrus.0.log as "[INN] ...".
 ; Set to False (and recompile) once names work.
-Bool Property DebugLog = False AutoReadOnly Hidden
+Bool Property DebugLog = True AutoReadOnly Hidden   ; DEBUG BUILD: logs every naming decision
 
 Keyword _processed
 ActorValue _slotAV
