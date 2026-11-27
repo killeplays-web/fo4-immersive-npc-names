@@ -890,8 +890,15 @@ Bool Function ForceName(Actor akActor, Int aiCode)
         Return False
     EndIf
     String assignedName = akActor.GetDisplayName()
+    String expectedName = NameForCode(aiCode)
     slot.RemoveRef(akActor)
-    If slot.Find(akActor) >= 0 || assignedName == "" || akActor.GetDisplayName() != assignedName
+    If slot.Find(akActor) >= 0 || assignedName == "" || expectedName == ""
+        Return False
+    EndIf
+    If assignedName != expectedName && assignedName != "Legendary " + expectedName
+        Return False
+    EndIf
+    If akActor.GetDisplayName() != assignedName
         Return False
     EndIf
     RememberNameCode(aiCode)
