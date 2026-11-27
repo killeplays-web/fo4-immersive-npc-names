@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
@@ -14,24 +17,52 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Validate plugin forms and references
-        run: python tools/validate_inn.py
-      - name: Unpack Base.zip
+      - name: Regenerate ESP from the checked-in name pools
+        run: python tools/build_inn.py tools/names.txt Data/ImmersiveNPCNames.esp
+
+      - name: Commit regenerated ESP to the repair branch
+        if: github.ref != 'refs/heads/main'
         shell: pwsh
         run: |
-          # Base scripts can be committed as imports/Base.zip (one file instead of ~7,900).
-          # The zip holds a Base/ folder, so this recreates imports/Base.
-          if (Test-Path imports/Base.zip) {
-            Expand-Archive imports/Base.zip -DestinationPath imports -Force
-            Write-Host "Unpacked imports/Base.zip"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Data/ImmersiveNPCNames.esp
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "Regenerate ESP from current source"
+            if ($LASTEXITCODE -ne 0) { throw "Could not commit regenerated ESP" }
+            git push origin "HEAD:$env:GITHUB_REF_NAME"
+            if ($LASTEXITCODE -ne 0) { throw "Could not push regenerated ESP" }
           }
+
+      - name: Validate plugin forms and references
+        run: python tools/validate_inn.py
+
       - name: Check imports
         shell: pwsh
         run: |
-          $base = (Get-ChildItem imports/Base -Filter *.psc -Recurse -ErrorAction SilentlyContinue | Measure-Object).Count
+          $baseDir = Join-Path $PWD "imports/Base"
+          New-Item -ItemType Directory -Force $baseDir | Out-Null
+          $base = (Get-ChildItem $baseDir -Filter *.psc -Recurse -ErrorAction SilentlyContinue | Measure-Object).Count
+          if ($base -eq 0 -and (Test-Path "imports/Base.zip")) {
+            # The repository stores the Creation Kit Base.zip. Extract the
+            # scripts into a flat import directory for Caprica.
+            $extract = Join-Path $env:RUNNER_TEMP "fo4_base"
+            New-Item -ItemType Directory -Force $extract | Out-Null
+            Expand-Archive -LiteralPath "imports/Base.zip" -DestinationPath $extract -Force
+            $scripts = Get-ChildItem $extract -Filter *.psc -File -Recurse
+            foreach ($script in $scripts) {
+              Copy-Item -LiteralPath $script.FullName -Destination (Join-Path $baseDir $script.Name) -Force
+            }
+            $flags = Get-ChildItem $extract -Filter Institute_Papyrus_Flags.flg -File -Recurse
+            foreach ($flag in $flags) {
+              Copy-Item -LiteralPath $flag.FullName -Destination (Join-Path $baseDir $flag.Name) -Force
+            }
+          }
+          $base = (Get-ChildItem $baseDir -Filter *.psc -Recurse -ErrorAction SilentlyContinue | Measure-Object).Count
           $f4se = (Get-ChildItem imports/F4SE -Filter *.psc -Recurse -ErrorAction SilentlyContinue | Measure-Object).Count
           Write-Host "Base .psc: $base   F4SE .psc: $f4se"
-          if ($base -eq 0) { throw "imports/Base is empty: add the Creation Kit Base.zip .psc files (see README.md)." }
+          if ($base -eq 0) { throw "No .psc files found in imports/Base or imports/Base.zip." }
           if ($f4se -eq 0) { throw "imports/F4SE is empty: add the .psc files from your F4SE download (see README.md)." }
 
       - name: Get Caprica
