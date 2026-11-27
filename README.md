@@ -22,10 +22,11 @@ No F4SE DLL or game installation is needed to build. The repository includes the
 
 ## Save footprint (0.2.8)
 - Runtime Papyrus scripts: one controller quest instance and one short-lived magic-effect script. NPCs do not each receive an attached script.
-- The 124 name quests and 12,400 aliases are shared name pools; only aliases actually used by an NPC receive that NPC reference.
-- For ordinary living NPCs, the alias membership and `OnUnload` event registration are removed when the reference unloads. The `INN_NameSlot` actor value is intentionally retained so the same name can be restored when the NPC loads again; a cell reset can discard it.
-- Settlers keep their alias membership while assigned to a workshop. An unload hook now releases the membership if they have been dismissed; their name code remains so the same name can be restored later.
-- Stable skips use `INN_Processed` to avoid repeated checks but do not get per-actor Papyrus event registrations; their keyword is a lightweight cache tag, not an alias reference. Repair passes can reconsider them after a load or location change. Named actors alone get an `OnUnload` registration to release their alias; dead named actors also clear the name code and processed keyword.
+- The 124 name quests and 12,400 aliases are shared name pools. The controller temporarily adds an NPC to one alias to apply its display name, verifies the result, and immediately removes the reference.
+- Every name alias has `Clear Names When Removed` OFF. The display-name override therefore remains on the actor after the temporary alias reference is cleared.
+- The `INN_NameSlot` actor value retains the group/sex/name index so the same name can be restored if another system or a cell reset changes it. Settlers use the same one-shot alias process; no alias is held while they remain assigned to a workshop.
+- New NPCs do not receive per-actor `OnUnload` registrations. A compatibility event remains to unregister listeners persisted by older versions when those references next unload; scanned references also have any old listener unregistered. Stable skips use only the lightweight `INN_Processed` keyword.
+- A 128-entry recent-name cache reduces immediate repeats. It is not a global uniqueness registry, so names can recur after the cache rolls over or a save is loaded.
 - Generic non-unique Human/Ghoul NPCs are no longer rejected just because `IsEssential()` or `IsQuestItem()` is true. Those flags occur on quest-spawned/radiant patrol actors; unique NPCs, children, companions, and non-person races remain excluded. Minutemen classification also checks `MinutemenFaction` (Fallout4.esm FormID `00068043`) rather than relying only on a name substring; known visitor/travel/patrol/recruit labels can be replaced while unrelated custom names remain protected.
 - The SV2 visitor watch list is transient, capped at Papyrus' 128-element array limit, and compacted when entries are removed.
 
@@ -34,14 +35,16 @@ A `.fos` save was not included with this source archive, so this is a static aud
 
 ## Raider name tiers (0.2.7)
 
-Ordinary Raiders, Forged and Rust Devils receive a prefix based on their **NPC level**: Raider (1–8), Marauder (9–20), Psycho (21–29), and Lunatic (30+). These bands group the
-vanilla Raider variant levels (1, 4, 9, 14, 21, 30, 39) into four tiers.
+Ordinary Raiders, Forged and Rust Devils receive a prefix based on their **NPC
+level**: Raider (1–8), Marauder (9–20), Psycho (21–29), and Lunatic (30+).
+These bands group the vanilla Raider variant levels (1, 4, 9, 14, 21, 30, 39)
+into four tiers.
 Raider Bosses keep `Raider Boss`; Legendary Raiders keep `Legendary` plus the
 matching tier. Existing name-slot group IDs were not renumbered. On upgrade,
 previously named Raiders, Forged and Rust Devils keep the same first name and
-sex when available in the destination tier. The recent-name cache can choose a
-different index when that code was used recently. Other saved names keep their
-prior assignments.
+sex where possible. The recent-name cache avoids recent-code collisions; if the
+code was used recently, the migration chooses another available pool entry.
+Other saved group IDs and name codes remain stable.
 
 
 ## Name groups and crowd processing (0.2.8)
@@ -55,11 +58,12 @@ actor base if a visitor or spawn framework changes the visible name.
 
 The busy scan processes up to 48 new NPCs per 0.25-second pass and inspects up
 to 128 nearby references per pass for repair work. This improves crowd throughput
-while keeping each Papyrus pass bounded.
+while keeping each Papyrus pass bounded. Forged and Rust Devils use the existing
+Raider-tier pools; Trappers and Cultists remain plain-name groups.
 
 Original name-pool group IDs 0–51 remain unchanged. Nuka-World groups 52–59 and
 Trader groups 60–61 are appended. Forged and Rust Devils use the existing Raider
 tier pools; Trappers and Cultists remain plain-name groups. Existing Nuka-World Raiders migrate to their
 gang-specific groups before ordinary Raider level-tier migration. Generic Traders and previously missed Caravan Guards can
 move from old plain-name slots to their role pools while retaining their current
-first name and sex when the matching destination slot is free.
+first name and sex when the destination code has not been used recently.
