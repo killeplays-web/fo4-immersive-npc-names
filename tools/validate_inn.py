@@ -286,8 +286,14 @@ def main() -> int:
         errors.append("Caravan Guard or Nuka-World Wasteland Traveler role fallback is missing")
     if "oldGroup == G_LegendaryMarauder" not in controller_source or "oldGroup == G_LegendaryPsycho" not in controller_source or "oldGroup == G_LegendaryLunatic" not in controller_source:
         errors.append("Nuka faction migration does not cover saved Legendary Raider tier groups")
-    if not all(token in controller_source for token in ("ScanBusyInterval = 0.25", "ScanMaxPerTick = 48", "ScanInspectMaxPerTick = 128")):
-        errors.append("crowd-scan throughput settings are missing or have regressed")
+    # 0.2.9: 0.2.8's 0.25 s / 48 / 128 crowd scan plus per-settler unload work
+    # flooded the Papyrus VM (157 queued OnUnload calls in a real log). Keep the
+    # bounded pacing, and keep the settler unload path cheap.
+    if not all(token in controller_source for token in ("ScanBusyInterval = 1.0", "ScanMaxPerTick = 16", "ScanInspectMaxPerTick = 32")):
+        errors.append("crowd-scan pacing settings are missing or changed (expected 1.0 s / 16 / 32)")
+    on_unload = re.search(r"(?ms)^Event ObjectReference\.OnUnload\([^\n]*\)\s*(.*?)^EndEvent", controller_source)
+    if not on_unload or "KeepAsSettler" in on_unload.group(1) or "(a as WorkshopNPCScript) && IsSettler(a)" not in on_unload.group(1):
+        errors.append("OnUnload must stay a cheap release path: no KeepAsSettler, settler test only for WorkshopNPCScript actors")
     raider_rank = re.search(r"(?ms)^Int Function RaiderRank\([^\n]*\)\s*(.*?)^EndFunction", controller_source)
     if not raider_rank or not all(token in raider_rank.group(1) for token in
                                   ("aiLevel < 9", "aiLevel < 21", "aiLevel < 30", "Return G_Lunatic")):
