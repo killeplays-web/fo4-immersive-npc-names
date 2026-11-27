@@ -1,0 +1,98 @@
+name: Build ImmersiveNPCNames
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate plugin forms and references
+        run: python tools/validate_inn.py
+
+      - name: Check imports
+        shell: pwsh
+        run: |
+          $base = (Get-ChildItem imports/Base -Filter *.psc -Recurse -ErrorAction SilentlyContinue | Measure-Object).Count
+          $f4se = (Get-ChildItem imports/F4SE -Filter *.psc -Recurse -ErrorAction SilentlyContinue | Measure-Object).Count
+          Write-Host "Base .psc: $base   F4SE .psc: $f4se"
+          if ($base -eq 0) { throw "imports/Base is empty: add the Creation Kit Base.zip .psc files (see README.md)." }
+          if ($f4se -eq 0) { throw "imports/F4SE is empty: add the .psc files from your F4SE download (see README.md)." }
+
+      - name: Get Caprica
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if (Test-Path tools/Caprica.exe) {
+            Write-Host "Using tools/Caprica.exe"
+          } else {
+            # Search every Caprica release (newest first) for a Windows build: .zip, .7z or a bare .exe.
+            $rels = gh api repos/Orvid/Caprica/releases --paginate | ConvertFrom-Json
+            $pick = $null
+            foreach ($r in $rels) {
+              Write-Host "Release $($r.tag_name): $(($r.assets | ForEach-Object { $_.name }) -join ', ')"
+              if (-not $pick) {
+                $a = $r.assets | Where-Object { $_.name -match '\.(zip|7z)$' -or $_.name -match '(?i)caprica.*\.exe$' } | Select-Object -First 1
+                if ($a) { $pick = @{ tag = $r.tag_name; name = $a.name } }
+              }
+            }
+            if (-not $pick) { throw "No Caprica download found in Orvid/Caprica releases. Put Caprica.exe in tools/ (see README.md)." }
+            Write-Host "Using $($pick.name) from $($pick.tag)"
+            New-Item -ItemType Directory -Force caprica_dl | Out-Null
+            gh release download $pick.tag --repo Orvid/Caprica --pattern $pick.name --dir caprica_dl
+            $file = Join-Path caprica_dl $pick.name
+            if ($pick.name -match '\.zip$') { Expand-Archive $file -DestinationPath tools -Force }
+            elseif ($pick.name -match '\.7z$') { 7z x $file "-otools" -y | Out-Null }
+            else { Copy-Item $file tools/Caprica.exe }
+          }
+          $exe = Get-ChildItem tools -Filter Caprica.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { throw "Caprica.exe not found. Put it in tools/ (see README.md)." }
+          "CAPRICA=$($exe.FullName)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Compile scripts
+        shell: pwsh
+        run: |
+          $flg = Get-ChildItem imports -Filter Institute_Papyrus_Flags.flg -Recurse | Select-Object -First 1
+          # One merged import folder: Base, then Libs, then F4SE on top (F4SE's Form.psc /
+          # ObjectReference.psc must replace the vanilla ones), then the mod's own scripts.
+          $merged = Join-Path $env:RUNNER_TEMP "psc"
+          New-Item -ItemType Directory -Force $merged | Out-Null
+          foreach ($d in "imports/Base","imports/Libs","imports/F4SE","src") {
+            Copy-Item (Join-Path $d "*") $merged -Recurse -Force
+          }
+          $out = Join-Path $PWD "pkg/Scripts"
+          New-Item -ItemType Directory -Force pkg/Scripts/Source/User | Out-Null
+          # Run from an empty folder: Caprica also imports the current directory.
+          $work = Join-Path $env:RUNNER_TEMP "caprica_cwd"
+          New-Item -ItemType Directory -Force $work | Out-Null
+          Push-Location $work
+          foreach ($s in "INN_Controller","INN_ApplyEffect") {
+            $args = @("--game","fallout4","--import",$merged,"--output",$out)
+            if ($flg) { $args += @("--flags",$flg.FullName) }
+            $args += (Join-Path $merged "$s.psc")
+            & $env:CAPRICA @args
+            if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Caprica failed on $s" }
+          }
+          Pop-Location
+          if (-not (Test-Path pkg/Scripts/INN_Controller.pex)) { throw "INN_Controller.pex was not produced" }
+          if (-not (Test-Path pkg/Scripts/INN_ApplyEffect.pex)) { throw "INN_ApplyEffect.pex was not produced" }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          Copy-Item Data/*.esp pkg/
+          Copy-Item src/*.psc pkg/Scripts/Source/User/
+          Compress-Archive -Path pkg/* -DestinationPath ImmersiveNPCNames-mod.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ImmersiveNPCNames-mod
+          path: ImmersiveNPCNames-mod.zip
