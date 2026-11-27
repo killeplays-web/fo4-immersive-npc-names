@@ -174,8 +174,8 @@ Function Setup()
     _cachedNameQuestIndex = -1
     If _recentNameCodes == None || _recentNameCodes.Length != 128
         _recentNameCodes = new Int[128]
+        _recentNameCursor = 0
     EndIf
-    _recentNameCursor = 0
     _scanLogs = 0
     _scanCursor = 0
     _scanMore = False
@@ -671,10 +671,9 @@ Int Function RaiderTierCodeFor(Actor akActor, ActorBase akBase, Int aiOldCode)
     If !target
         Return 0
     EndIf
-    ; Another Raider may already have claimed this same first-name index in
-    ; the new tier since the old version assigned it. Keep the name if free;
-    ; otherwise use the normal allocator, which prefers an unused name.
-    If target.GetCount() > 0 && target.Find(akActor) < 0
+    ; Alias counts are intentionally empty after one-shot assignment. Use
+    ; the bounded recent-code cache for collision avoidance during migration.
+    If WasRecentlyUsed(newCode) && target.Find(akActor) < 0
         Return RollCode(newGroup, akBase)
     EndIf
     Return newCode
@@ -744,7 +743,7 @@ Int Function NukaFactionCodeFor(Actor akActor, ActorBase akBase, Int aiOldCode)
     If !target
         Return 0
     EndIf
-    If target.GetCount() > 0 && target.Find(akActor) < 0
+    If WasRecentlyUsed(newCode) && target.Find(akActor) < 0
         Return RollCode(newGroup, akBase)
     EndIf
     Return newCode
@@ -778,7 +777,7 @@ Int Function TraderGuardCodeFor(Actor akActor, ActorBase akBase, String asShown,
     If !target
         Return 0
     EndIf
-    If target.GetCount() > 0 && target.Find(akActor) < 0
+    If WasRecentlyUsed(newCode) && target.Find(akActor) < 0
         Return RollCode(newGroup, akBase)
     EndIf
     Return newCode
@@ -1018,8 +1017,8 @@ Bool Function IsSettler(Actor akActor)
 EndFunction
 
 ; A settler keeps the name we already gave it (e.g. as a visitor), or rolls
-; ONE plain first name if it never had one of ours. Alias membership stays while
-; assigned; if dismissed, OnUnload releases it but retains the saved name code.
+; ONE plain first name if it never had one of ours. The alias is temporary;
+; the saved name code and retained display name carry the assignment.
 Bool Function KeepAsSettler(Actor akActor, ActorBase akBase, String asWhy)
     If !akActor || !akBase || !_slotAV || !_processed
         Return False
