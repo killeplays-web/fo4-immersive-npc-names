@@ -164,14 +164,14 @@ def main() -> int:
     expected_signatures = {"TES4", "QUST", "KYWD", "MGEF", "SPEL", "AVIF", "MESG"}
     if set(by_sig) != expected_signatures:
         errors.append(f"unexpected plugin record signatures: {sorted(set(by_sig) ^ expected_signatures)}")
-    expected_group_count = 62
+    expected_group_count = 74   # 0.3.0: +8 Gunner ranks (62..69), +4 Forged/Rust Devil (70..73)
     expected_quest_count = expected_group_count * 2
     expected_alias_count = expected_group_count * 2 * 100
-    expected_record_count = 132 + expected_alias_count
+    expected_record_count = 8 + expected_quest_count + expected_alias_count  # TES4 + 7 core forms + name quests + MESG
     if len(records) != expected_record_count:
         errors.append(f"expected {expected_record_count:,} total records including TES4, got {len(records):,}")
     expected_name_quests = (set(range(0x01000810, 0x01000810 + 104)) |
-                            set(range(0x01004000, 0x01004014)))
+                            set(range(0x01004000, 0x01004000 + (expected_group_count - 52) * 2)))
     actual_name_quests = ids_by_sig["QUST"] - {0x01000800}
     if actual_name_quests != expected_name_quests:
         errors.append(f"name QUST IDs mismatch: expected {expected_quest_count} sequential quests, got {len(actual_name_quests)}")
@@ -189,7 +189,10 @@ def main() -> int:
          "LegendaryMarauder", "LegendaryPsycho", "LegendaryLunatic",
          "Operator", "Disciple", "Pack", "Hubologist", "LegendaryOperator",
          "LegendaryDisciple", "LegendaryPack", "LegendaryHubologist",
-         "Trader", "LegendaryTrader"])
+         "Trader", "LegendaryTrader",
+         "Conscript", "Colonel", "Brigadier", "Commander",
+         "LegendaryConscript", "LegendaryColonel", "LegendaryBrigadier", "LegendaryCommander",
+         "LegendaryForged", "LegendaryRustDevil", "ForgedBoss", "LegendaryForgedBoss"])
     if len(expected_name_tags) != expected_group_count:
         errors.append(f"validator group table has {len(expected_name_tags)} tags, expected {expected_group_count}")
     for group_id, tag in enumerate(expected_name_tags):
@@ -213,7 +216,9 @@ def main() -> int:
 
     if len(ids_by_sig["MESG"]) != expected_alias_count:
         errors.append(f"expected {expected_alias_count} MESG name records, got {len(ids_by_sig['MESG'])}")
-    expected_message_ids = set(range(0x01000880, 0x01000880 + expected_alias_count))
+    high_groups = expected_group_count - 70   # groups 70+ have their own MESG block at 0x5000
+    expected_message_ids = (set(range(0x01000880, 0x01000880 + 70 * 200)) |
+                            set(range(0x01005000, 0x01005000 + high_groups * 200)))
     if ids_by_sig["MESG"] != expected_message_ids:
         errors.append(f"MESG FormIDs are not the expected contiguous {expected_alias_count:,}-record range")
     if len(alias_message_refs) != expected_alias_count:
@@ -268,12 +273,26 @@ def main() -> int:
         "G_LegendaryOperator": 56, "G_LegendaryDisciple": 57,
         "G_LegendaryPack": 58, "G_LegendaryHubologist": 59,
         "G_Trader": 60, "G_LegendaryTrader": 61,
+        "G_Conscript": 62, "G_Colonel": 63, "G_Brigadier": 64, "G_Commander": 65,
+        "G_LegendaryConscript": 66, "G_LegendaryColonel": 67,
+        "G_LegendaryBrigadier": 68, "G_LegendaryCommander": 69,
+        "G_LegendaryForged": 70, "G_LegendaryRustDevil": 71, "G_ForgedBoss": 72,
+        "G_LegendaryForgedBoss": 73, "G_Last": 73,
     }
     for name, value in expected_group_constants.items():
         if not re.search(rf"(?mi)^\s*Int Property {name} = {value}\b", controller_source):
             errors.append(f"Papyrus source is missing or mismatches {name}={value}")
-    if not re.search(r"(?mi)^\s*If iGroup > 61\b", controller_source):
-        errors.append("SlotFor() does not accept the appended group IDs through 61")
+    if controller_source.count("If iGroup > G_Last ") < 2 or re.search(r"(?mi)^\s*If iGroup > 6\d\b", controller_source):
+        errors.append("SlotFor()/NameForCode() must accept every group through G_Last")
+    # 0.3.0: Gunners keep the rank their label states; old level-based ranks migrate.
+    if "Return GunnerGroupFor(asName, aiLevel)" not in controller_source or controller_source.count("GunnerCodeFor(") < 3:
+        errors.append("label-based Gunner ranks or their save migration are missing")
+    # 0.3.0: legendary Forged / Rust Devils keep their faction name at every level;
+    # the Forged leader is a boss. Both apply to new names and saved ones.
+    if ("LegendaryGroupFor(iGroup, shown + \" \" + base.GetName())" not in controller_source
+            or "Return G_LegendaryRustDevil" not in controller_source or "Return G_LegendaryForged" not in controller_source
+            or controller_source.count("IsForgedBossName(") < 4 or "0x005000 +" not in controller_source):
+        errors.append("legendary Forged/Rust Devil faction names, Forged boss or the 0x5000 name block are missing")
     if controller_source.count("RaiderTierCodeFor(") < 3 or controller_source.count("MoveSavedName(") < 3:
         errors.append("legacy Raider tier migration is not wired into both Repair() and Consider()")
     if "_cachedNameQuestIndex" not in controller_source or "_cachedNameQuestIndex != questIndex" not in controller_source:
@@ -297,13 +316,19 @@ def main() -> int:
         errors.append("Caravan Guard or Nuka-World Wasteland Traveler role fallback is missing")
     if "oldGroup == G_LegendaryMarauder" not in controller_source or "oldGroup == G_LegendaryPsycho" not in controller_source or "oldGroup == G_LegendaryLunatic" not in controller_source:
         errors.append("Nuka faction migration does not cover saved Legendary Raider tier groups")
-    if not all(token in controller_source for token in ("ScanBusyInterval = 0.25", "ScanMaxPerTick = 48", "ScanInspectMaxPerTick = 128")):
-        errors.append("crowd-scan throughput settings are missing or have regressed")
+    # 0.3.0: 0.2.8's 0.25 s / 48 / 128 scan flooded the Papyrus VM in a real log
+    # (157 queued calls). Keep the bounded pacing.
+    if not all(token in controller_source for token in ("ScanBusyInterval = 1.0", "ScanMaxPerTick = 16", "ScanInspectMaxPerTick = 32")):
+        errors.append("crowd-scan pacing settings are missing or changed (expected 1.0 s / 16 / 32)")
+    # Verify passes must not re-run the alias transaction for NPCs that already
+    # show our name; only legacy alias members need it.
+    if "AddToSlot(a, code) && !ForceName(a, code)" in controller_source:
+        errors.append("Repair() re-applies names unconditionally; guard ForceName with slot.Find(a) >= 0")
     if "Function WasRecentlyUsed(Int aiCode)" not in controller_source or "Function NameForCode(Int aiCode)" not in controller_source:
         errors.append("one-shot alias name persistence / recent-name fallback is missing")
     if 'RegisterForRemoteEvent(akActor, "OnUnload")' in controller_source or 'RegisterForRemoteEvent(a, "OnUnload")' in controller_source:
         errors.append("new per-NPC OnUnload registrations must not be added")
-    if "IsRaiderTierName(asName)" not in controller_source or "!IsRaiderTierName(baseName)" not in controller_source:
+    if "IsRaiderTierName(asName)" not in controller_source or "!IsRaiderTierName(label)" not in controller_source:
         errors.append("Forged/Rust Devil level-tier classification or saved-name migration is missing")
     raider_rank = re.search(r"(?ms)^Int Function RaiderRank\([^\n]*\)\s*(.*?)^EndFunction", controller_source)
     if not raider_rank or not all(token in raider_rank.group(1) for token in

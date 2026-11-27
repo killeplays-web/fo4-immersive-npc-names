@@ -58,8 +58,27 @@ GROUPS = ([('Plain', '', '', 100)]                                   # 0
              ('LegendaryPack', 'Legendary Pack', 'Legendary Pack', 100),             # 58
              ('LegendaryHubologist', 'Legendary Hubologist', 'Legendary Hubologist', 100), # 59
              ('Trader', 'Trader', 'Trader', 100),                                   # 60
-             ('LegendaryTrader', 'Legendary Trader', 'Legendary Trader', 100)])     # 61
-assert len(GROUPS) == 62
+             ('LegendaryTrader', 'Legendary Trader', 'Legendary Trader', 100),     # 61
+             # 0.3.0: Gunner ranks missing before (appended: groups 0..61 and their IDs are unchanged)
+             ('Conscript', 'Conscript', 'Conscript', 100),                         # 62
+             ('Colonel', 'Colonel', 'Colonel', 100),                               # 63
+             ('Brigadier', 'Brigadier', 'Brigadier', 100),                         # 64
+             ('Commander', 'Commander', 'Commander', 100),                         # 65
+             ('LegendaryConscript', 'Legendary Conscript', 'Legendary Conscript', 100), # 66
+             ('LegendaryColonel', 'Legendary Colonel', 'Legendary Colonel', 100),       # 67
+             ('LegendaryBrigadier', 'Legendary Brigadier', 'Legendary Brigadier', 100), # 68
+             ('LegendaryCommander', 'Legendary Commander', 'Legendary Commander', 100), # 69
+             # 0.3.0: faction names for legendary Forged/Rust Devils and the Forged boss
+             ('LegendaryForged', 'Legendary Forged', 'Legendary Forged', 100),           # 70
+             ('LegendaryRustDevil', 'Legendary Rust Devil', 'Legendary Rust Devil', 100), # 71
+             ('ForgedBoss', 'Forged Boss', 'Forged Boss', 100),                          # 72
+             ('LegendaryForgedBoss', 'Legendary Forged Boss', 'Legendary Forged Boss', 100)]) # 73
+assert len(GROUPS) == 74
+# Name messages: groups 0..69 run contiguously from 0x880 and end below the
+# add-on quest block at 0x4000; groups 70+ use their own block from 0x5000.
+HIGH_GROUP, HIGH_MESG_BASE = 70, 0x5000
+assert 0x880 + sum(2 * c for t, m, f, c in GROUPS[:HIGH_GROUP]) <= NUKA_QUEST_BASE
+assert NUKA_QUEST_BASE + (len(GROUPS) - 52) * 2 <= HIGH_MESG_BASE
 NAMES_PLAIN = 100
 
 lines = dict(l.split(':', 1) for l in open(sys.argv[1]).read().splitlines())
@@ -72,6 +91,8 @@ def new_id():
 
 mesgs, quests = [], []
 for g, (tag, pm, pf, count) in enumerate(GROUPS):
+    if g == HIGH_GROUP:
+        next_id[0] = HIGH_MESG_BASE
     for sex, (pool, prefix) in enumerate([(male, pm), (female, pf)]):
         picks = (male if sex == 0 else female)[:NAMES_PLAIN]  # full gender-matched list in every group
         qid_local = NAME_QUEST_BASE + g * 2 + sex if g < 52 else NUKA_QUEST_BASE + (g - 52) * 2 + sex
@@ -138,8 +159,8 @@ groups = [group('KYWD', [kywd]), group('AVIF', [avif]), group('MGEF', [mgef_appl
           group('QUST', quests), group('MESG', mesgs)]
 nrec = 1 + 1 + 2 + 2 + len(quests) + len(mesgs)
 # HEDR next-object ID must be above both generated message IDs and the isolated
-# add-on name-quest FormID block (groups 52..61).
-next_id[0] = max(next_id[0], NUKA_QUEST_BASE + 20)
+# add-on name-quest FormID block (groups 52 and up).
+next_id[0] = max(next_id[0], NUKA_QUEST_BASE + (len(GROUPS) - 52) * 2)
 tes4 = record('TES4', 0x0, [
     sub('HEDR', struct.pack('<fII', 1.0, nrec + len(groups), next_id[0])),
     sub('CNAM', z('Immersive NPC Names')),

@@ -1,14 +1,15 @@
 Scriptname INN_Controller extends Quest
 
-; Immersive NPC Names 0.2.8 Alpha
+; Immersive NPC Names 0.3.0 Alpha
 ; Gives generic NPCs (guards, gunners, raiders, residents, Minutemen,
 ; Brotherhood, Railroad, Triggermen...) a first name, with a rank or role
 ; prefix where it fits: "Guard Max", "Sergeant Ava", "Paladin Leo",
 ; "Marauder Nora", "Lunatic Max", "Operator Nora", "Disciple Max", or "Pack Ava".
 ;
-; How names are applied: like Marmo's Immersive Settlers. Each name is a
-; quest RefCollectionAlias with a Display Name. Adding an NPC to it renames
-; it; removing it restores the original name. No DLL renaming needed.
+; How names are applied: each name is a quest RefCollectionAlias with a Display
+; Name. The controller adds the NPC, verifies the assigned text, then removes
+; it immediately. "Clear Names When Removed" is off, so the display name stays
+; on the reference without a per-NPC OnUnload listener.
 ;
 ; How NPCs are found: the controller scans nearby ActorTypeNPC references.
 ; The player cloak / short effect is retained as a secondary path, but the scan
@@ -18,12 +19,11 @@ Scriptname INN_Controller extends Quest
 ; visitor spawns commonly carry these flags, and a display-name override does
 ; not alter their quest state. Unique NPCs are still excluded above.
 ;
-; Settlers (0.2.1): anyone living in one of your settlements (vanilla settlers and
+; Settlers: anyone living in one of your settlements (vanilla settlers and
 ; recruited Settlement Visitors 2 visitors) gets a persistent name. A visitor
 ; keeps the name it had before recruitment; a settler without one gets ONE plain
-; first-name roll, replacing another mod's recruit name. Alias membership remains
-; while assigned and is released on unload after dismissal; the saved name code
-; remains so the identity can be restored later.
+; first-name roll, replacing another mod's recruit name. Only the saved name code
+; remains after the temporary alias membership is released.
 ;
 ; Requires: F4SE (GetDisplayName/GetName), Baka Framework (StringUtil.Find),
 ; and the vanilla Base scripts when compiling (WorkshopNPCScript).
@@ -57,12 +57,14 @@ Int Property HubologistFactionID = 0x0000CC95 AutoReadOnly Hidden
 ;  - again quickly while there is a backlog (more new NPCs than ScanMaxPerTick);
 ;  - otherwise only every ScanIdleInterval seconds, for NPCs walking into range.
 ; (The cloak ability alone never reached anyone in testing; it stays on as a harmless extra.)
-Float Property ScanIdleInterval = 4.0 AutoReadOnly Hidden
-Float Property ScanBusyInterval = 1.0 AutoReadOnly Hidden     ; backlog: keep going
+Float Property ScanIdleInterval = 2.0 AutoReadOnly Hidden     ; 0.3.0: was 4 s; idle passes now cost one call per NPC
+Float Property ScanBusyInterval = 1.0 AutoReadOnly Hidden     ; backlog: keep going (0.2.8 used 0.25 s)
 Float Property ScanSettleInterval = 1.0 AutoReadOnly Hidden   ; just arrived somewhere
 Float Property ScanRadius = 8000.0 AutoReadOnly Hidden        ; game units, about 112 m; avoid scanning an unnecessarily wide crowd
-Int Property ScanMaxPerTick = 16 AutoReadOnly Hidden          ; 0.2.9: smaller batches, busy passes every 1 s
-Int Property ScanInspectMaxPerTick = 32 AutoReadOnly Hidden    ; bounds verification work per pass (was 128)
+Int Property ScanMaxPerTick = 16 AutoReadOnly Hidden          ; new NPCs per pass (0.2.8 used 48)
+Float Property ScanNearRadius = 1400.0 AutoReadOnly Hidden    ; about 20 m: on arrival/backlog passes, name these first
+Int Property ScanNearMaxPerTick = 16 AutoReadOnly Hidden      ; near-ring references inspected (shares the 32 budget)
+Int Property ScanInspectMaxPerTick = 32 AutoReadOnly Hidden    ; references inspected per pass (0.2.8 used 128)
 Int Property ScanTimerID = 2 AutoReadOnly Hidden
 
 ; Group numbers (must match Tools/build_inn.py)
@@ -107,6 +109,22 @@ Int Property G_LegendaryPack = 58 AutoReadOnly Hidden
 Int Property G_LegendaryHubologist = 59 AutoReadOnly Hidden
 Int Property G_Trader = 60 AutoReadOnly Hidden
 Int Property G_LegendaryTrader = 61 AutoReadOnly Hidden
+; 0.3.0: Gunner ranks the 0.2.8 pools did not cover (appended; 0..61 unchanged)
+Int Property G_Conscript = 62 AutoReadOnly Hidden
+Int Property G_Colonel = 63 AutoReadOnly Hidden
+Int Property G_Brigadier = 64 AutoReadOnly Hidden
+Int Property G_Commander = 65 AutoReadOnly Hidden
+Int Property G_LegendaryConscript = 66 AutoReadOnly Hidden
+Int Property G_LegendaryColonel = 67 AutoReadOnly Hidden
+Int Property G_LegendaryBrigadier = 68 AutoReadOnly Hidden
+Int Property G_LegendaryCommander = 69 AutoReadOnly Hidden
+; 0.3.0: legendary Forged / Rust Devils keep their faction name at every level,
+; and the Forged leader is a boss. Names for groups 70+ start at MESG 0x5000.
+Int Property G_LegendaryForged = 70 AutoReadOnly Hidden
+Int Property G_LegendaryRustDevil = 71 AutoReadOnly Hidden
+Int Property G_ForgedBoss = 72 AutoReadOnly Hidden
+Int Property G_LegendaryForgedBoss = 73 AutoReadOnly Hidden
+Int Property G_Last = 73 AutoReadOnly Hidden
 
 ; Alpha diagnostics: every decision is written to Papyrus.0.log as "[INN] ...".
 ; Set to False (and recompile) once names work.
@@ -124,10 +142,13 @@ Faction _packFaction
 Faction _hubologistFaction
 Quest _cachedNameQuest   ; one-entry cache: avoids repeated lookup inside a 100-name pool probe
 Int _cachedNameQuestIndex = -1
+Int[] _recentNameCodes
+Int _recentNameCursor
 Int _scanLogs           ; how many scan results were logged since the game loaded
 Cell _lastCell          ; the player's cell at the last scan
 Bool _verifyNext        ; next scan also re-checks NPCs we already looked at
 Bool _scanMore          ; current pass stopped before visiting the full nearby list
+Bool _scanBusy          ; arrival/backlog pass: look at the closest NPCs first
 Int _scanCursor         ; rotating index so a failed early NPC cannot starve later ones
 
 Event OnQuestInit()
@@ -170,11 +191,16 @@ Function Setup()
     _hubologistFaction = Game.GetFormFromFile(HubologistFactionID, NukaWorldPluginName) as Faction
     _cachedNameQuest = None
     _cachedNameQuestIndex = -1
+    If _recentNameCodes == None || _recentNameCodes.Length != 128
+        _recentNameCodes = new Int[128]
+        _recentNameCursor = 0
+    EndIf
     _scanLogs = 0
     _scanCursor = 0
     _scanMore = False
     _lastCell = None
     _verifyNext = True      ; after loading a save, re-check everyone around you once
+    _scanBusy = True
     If _npcKeyword
         StartTimer(0.5, ScanTimerID)
     Else
@@ -193,7 +219,7 @@ Function Setup()
         If firstNameQuest
             firstNameQuestRunning = firstNameQuest.IsRunning()
         EndIf
-        Debug.Trace("[INN] started 0.2.9: cloak=" + (cloak != None) + " playerHasCloak=" + (cloak != None && player.HasSpell(cloak)) + " keyword=" + (_processed != None) + " slotAV=" + (_slotAV != None) + " SV2=" + (_sv2Original != None) + " MinutemenFaction=" + (_minutemenFaction != None) + " NukaWorldFactions=" + (_disciplesFaction != None && _operatorsFaction != None && _packFaction != None && _hubologistFaction != None) + " nameQuestCache=" + (_cachedNameQuest != None) + " nameQuest0Running=" + firstNameQuestRunning)
+        Debug.Trace("[INN] started 0.3.0: cloak=" + (cloak != None) + " playerHasCloak=" + (cloak != None && player.HasSpell(cloak)) + " keyword=" + (_processed != None) + " slotAV=" + (_slotAV != None) + " SV2=" + (_sv2Original != None) + " MinutemenFaction=" + (_minutemenFaction != None) + " NukaWorldFactions=" + (_disciplesFaction != None && _operatorsFaction != None && _packFaction != None && _hubologistFaction != None) + " nameQuestCache=" + (_cachedNameQuest != None) + " nameQuest0Running=" + firstNameQuestRunning)
     EndIf
 EndFunction
 
@@ -224,6 +250,7 @@ EndFunction
 Event Actor.OnLocationChange(Actor akSender, Location akOldLoc, Location akNewLoc)
     If _npcKeyword
         _verifyNext = True
+        _scanBusy = True
         StartTimer(0.2, ScanTimerID)
     EndIf
 EndEvent
@@ -238,11 +265,28 @@ Int Function Scan(Bool abVerify)
         EndIf
         Return 0
     EndIf
-    ObjectReference[] near = Game.GetPlayer().FindAllReferencesWithKeyword(_npcKeyword, ScanRadius)
-    Int found = 0
     Int handled = 0
     Int repaired = 0
     Actor player = Game.GetPlayer()
+    ; 0.3.0: on arrival and backlog passes, name the NPCs right around you
+    ; first (the full list comes in engine order, not by distance). Idle
+    ; passes skip this: walk-ins come from far away.
+    Int visitedNear = 0
+    If _scanBusy
+        ObjectReference[] close = player.FindAllReferencesWithKeyword(_npcKeyword, ScanNearRadius)
+        If close
+            While visitedNear < close.Length && visitedNear < ScanNearMaxPerTick && handled < ScanMaxPerTick
+                Actor c = close[visitedNear] as Actor
+                If c && c != player && !c.HasKeyword(_processed) && !c.IsDead()
+                    Consider(c)
+                    handled += 1
+                EndIf
+                visitedNear += 1
+            EndWhile
+        EndIf
+    EndIf
+    ObjectReference[] near = player.FindAllReferencesWithKeyword(_npcKeyword, ScanRadius)
+    Int found = 0
     If near
         found = near.Length
     EndIf
@@ -263,10 +307,11 @@ Int Function Scan(Bool abVerify)
         startAt = 0
     EndIf
     Int visited = 0
-    While visited < found && visited < ScanInspectMaxPerTick && handled < ScanMaxPerTick
+    While visited < found && visited + visitedNear < ScanInspectMaxPerTick && handled < ScanMaxPerTick
         Int index = (startAt + visited) % found
         Actor a = near[index] as Actor
-        If a && a != player
+        ; Non-verify passes skip already-handled NPCs with a single call.
+        If a && a != player && (abVerify || !a.HasKeyword(_processed))
             If a.IsDead()
                 If abVerify && (a.HasKeyword(_processed) || (a.GetValue(_slotAV) as Int) > 0)
                     If CleanupDead(a)
@@ -307,37 +352,32 @@ Bool Function Repair(Actor a)
         Return False
     EndIf
     Int code = a.GetValue(_slotAV) as Int
-    If code <= 0
-        ; No alias belongs to a skipped actor. Also remove an OnUnload
-        ; registration left by an earlier 0.2.5 build, if this save has one.
-        UnregisterForRemoteEvent(a, "OnUnload")
-    EndIf
+    ; Remove per-actor unload listeners left by earlier versions. New builds
+    ; never register them; the name override survives one-shot alias removal.
+    UnregisterForRemoteEvent(a, "OnUnload")
     ActorBase base = a.GetLeveledActorBase()
     If !base || base.IsUnique() || a.IsChild() || a.IsPlayerTeammate() || !IsPersonRace(a)
         Return False
     EndIf
 
     RefCollectionAlias slot = SlotFor(code)
-    Bool inSlot = False
-    If slot && slot.Find(a) >= 0
-        inSlot = True
-    EndIf
     String shown = a.GetDisplayName()
 
     If IsSettler(a)
-        ; 0.2.9: settlers keep their alias through unloads, so they get no unload
-        ; listener (hundreds of settler unload events used to flood Papyrus).
-        UnregisterForRemoteEvent(a, "OnUnload")
-        If code <= 0 || !slot || !inSlot || IsStillBaseName(a, base, shown)
+        ; Settlers retain their saved name code, not alias membership. Reapply
+        ; if another mod/base name displaced it; otherwise run a one-shot pass
+        ; to clean any alias membership left by an earlier build.
+        String settlerName = NameForCode(code)
+        If code <= 0 || !slot || settlerName == "" || (shown != settlerName && shown != "Legendary " + settlerName)
             Return KeepAsSettler(a, base, "repair")
         EndIf
+        ; Our name is showing. Only an NPC still held in the alias by an older
+        ; build needs the one-shot pass (it releases the membership).
+        If slot.Find(a) >= 0 && !ForceName(a, code)
+            Return False
+        EndIf
+        RememberNameCode(code)
         Return False
-    EndIf
-
-    ; A named non-settler (for example a dismissed settler) releases its alias
-    ; on its next unload.
-    If code > 0 && inSlot
-        RegisterForRemoteEvent(a, "OnUnload")
     EndIf
 
     ; Faction identity takes precedence over Raider level. Older builds could
@@ -357,21 +397,47 @@ Bool Function Repair(Actor a)
     EndIf
 
     ; Upgrade ordinary Raiders after faction-specific identities are resolved.
-    Int upgradedCode = RaiderTierCodeFor(a, base, code)
+    Int upgradedCode = RaiderTierCodeFor(a, base, shown, code)
     If upgradedCode > 0 && upgradedCode != code
         Return MoveSavedName(a, code, upgradedCode)
     EndIf
 
-    ; Repair both a dropped display name and a missing alias membership. The
-    ; latter can happen in older saves if execution stopped between operations.
-    If code > 0 && slot && (!inSlot || IsStillBaseName(a, base, shown))
-        If AddToSlot(a, code) && ForceName(a, code)
-            If DebugLog
-                Debug.Trace("[INN] repaired " + a + ": '" + shown + "' -> '" + a.GetDisplayName() + "'")
+    ; 0.3.0: Gunners take the rank their label states, not a level guess.
+    Int gunnerCode = GunnerCodeFor(a, base, shown, code)
+    If gunnerCode > 0 && gunnerCode != code
+        Return MoveSavedName(a, code, gunnerCode)
+    EndIf
+
+    ; One-shot aliases are empty after a successful assignment. Verify the
+    ; persisted name from the saved code, and reapply only if it reverted to
+    ; the untouched base/spawn label. Also clears any alias membership left by
+    ; an older build when ForceName() runs.
+    If code > 0 && slot
+        String expected = NameForCode(code)
+        If expected != "" && (shown == expected || shown == "Legendary " + expected)
+            ; Name is correct. Strip alias membership only if a previous build
+            ; left one; re-applying every named NPC on each verify pass would
+            ; flood the VM on every location change.
+            If slot.Find(a) >= 0 && !ForceName(a, code)
+                Return False
             EndIf
-            Return True
+            RememberNameCode(code)
+            Return False
         EndIf
-        Return False
+        If IsStillBaseName(a, base, shown) || CanReplaceSpawnLabel(a, base, shown)
+            If AddToSlot(a, code) && ForceName(a, code)
+                MarkProcessed(a)
+                If DebugLog
+                    Debug.Trace("[INN] repaired " + a + ": '" + shown + "' -> '" + a.GetDisplayName() + "'")
+                EndIf
+                Return True
+            EndIf
+            Return False
+        EndIf
+        ; A different mod's custom name has priority. Remove any legacy alias
+        ; entry without clearing that current display name.
+        RemoveFromSlot(a, code)
+        RememberNameCode(code)
     EndIf
 
     ; Compatibility repair for 0.2.4 and earlier: those versions marked an
@@ -404,6 +470,9 @@ Function Consider(Actor akActor)
     If akActor.HasKeyword(_processed)
         Return
     EndIf
+    ; Remove an unload listener saved by 0.2.7/0.2.8 builds before this
+    ; one-shot alias implementation.
+    UnregisterForRemoteEvent(akActor, "OnUnload")
 
     If akActor.IsDead()
         Skip(akActor, "dead", True)
@@ -473,9 +542,16 @@ Function Consider(Actor akActor)
 
         ; Existing saves may contain ordinary/old Legendary Raider slots from
         ; before level-tier naming. Upgrade these without rolling a new name.
-        Int upgradedCode = RaiderTierCodeFor(akActor, base, saved)
+        Int upgradedCode = RaiderTierCodeFor(akActor, base, shown, saved)
         If upgradedCode > 0 && upgradedCode != saved
             If MoveSavedName(akActor, saved, upgradedCode) && IsSV2Visitor(base)
+                Watch(akActor)
+            EndIf
+            Return
+        EndIf
+        Int gunnerCode = GunnerCodeFor(akActor, base, shown, saved)
+        If gunnerCode > 0 && gunnerCode != saved
+            If MoveSavedName(akActor, saved, gunnerCode) && IsSV2Visitor(base)
                 Watch(akActor)
             EndIf
             Return
@@ -484,10 +560,19 @@ Function Consider(Actor akActor)
             Debug.Trace("[INN] ERROR: could not restore saved name slot " + saved + " for " + akActor + "; will retry")
             Return
         EndIf
-        If IsStillBaseName(akActor, base, shown) && !ForceName(akActor, saved)
-            Debug.Trace("[INN] ERROR: could not reapply saved name slot " + saved + " for " + akActor + "; will retry")
-            Return
+        String expectedSaved = NameForCode(saved)
+        Bool alreadyOurName = expectedSaved != "" && (shown == expectedSaved || shown == "Legendary " + expectedSaved)
+        If IsStillBaseName(akActor, base, shown) || alreadyOurName
+            If !ForceName(akActor, saved)
+                Debug.Trace("[INN] ERROR: could not reapply saved name slot " + saved + " for " + akActor + "; will retry")
+                Return
+            EndIf
+        Else
+            ; A different mod's custom name has priority; remove legacy alias
+            ; membership but leave its current display name alone.
+            RemoveFromSlot(akActor, saved)
         EndIf
+        RememberNameCode(saved)
         MarkProcessed(akActor)
         If IsSV2Visitor(base)
             Watch(akActor)
@@ -520,7 +605,7 @@ Function Consider(Actor akActor)
         iGroup = G_Plain   ; wide mode: any other generic human or ghoul gets a plain name
     EndIf
     If iGroup >= 0 && Has(shown, "Legendary")
-        iGroup = LegendaryGroup(iGroup, IsRaiderName(shown))
+        iGroup = LegendaryGroupFor(iGroup, shown + " " + base.GetName())
     EndIf
     If iGroup < 0
         Skip(akActor, "never-rename group", True)
@@ -563,30 +648,54 @@ Int Function RollCode(Int aiGroup, ActorBase akBase)
         Return 0
     EndIf
 
-    ; Start at a random point, then inspect the pool until finding a free name.
-    ; This avoids duplicates among active alias members while any name is free.
-    ; Unloaded NPCs retain their saved code but are absent from alias counts.
-    ; Once all active slots are occupied, pick a least-used name for even reuse.
+    ; Aliases are released immediately after applying their display name, so
+    ; GetCount() is no longer a reliable occupancy counter. Avoid repeating a
+    ; recently assigned code where possible; after the 128-entry cache rolls
+    ; over, or after a save reload, occasional duplicate names are expected.
     Int start = Utility.RandomInt(0, n - 1)
-    Int best = -1
-    Int bestCount = 999999
     Int scanned = 0
     While scanned < n
         Int idx = (start + scanned) % n
-        Int count = SlotCount(first + idx)
-        If count >= 0 && count < bestCount
-            best = idx
-            bestCount = count
-        EndIf
-        If bestCount == 0
-            Return first + best
+        Int code = first + idx
+        If !WasRecentlyUsed(code)
+            Return code
         EndIf
         scanned += 1
     EndWhile
-    If best < 0
-        Return 0
+    ; Every name in this group was used recently; reuse a random pool entry.
+    Return first + start
+EndFunction
+
+Bool Function WasRecentlyUsed(Int aiCode)
+    If aiCode <= 0 || _recentNameCodes == None
+        Return False
     EndIf
-    Return first + best
+    Int i = 0
+    While i < _recentNameCodes.Length
+        If _recentNameCodes[i] == aiCode
+            Return True
+        EndIf
+        i += 1
+    EndWhile
+    Return False
+EndFunction
+
+Function RememberNameCode(Int aiCode)
+    If aiCode <= 0
+        Return
+    EndIf
+    If _recentNameCodes == None || _recentNameCodes.Length != 128
+        _recentNameCodes = new Int[128]
+        _recentNameCursor = 0
+    EndIf
+    If WasRecentlyUsed(aiCode)
+        Return
+    EndIf
+    _recentNameCodes[_recentNameCursor] = aiCode
+    _recentNameCursor += 1
+    If _recentNameCursor >= _recentNameCodes.Length
+        _recentNameCursor = 0
+    EndIf
 EndFunction
 
 
@@ -594,19 +703,31 @@ EndFunction
 ; G_LegendaryRaider. Derive the same name's new tier from its old sex/index
 ; when free. A destination collision uses the normal free/least-used allocator.
 ; Other gangs and Raider Bosses are intentionally left unchanged.
-Int Function RaiderTierCodeFor(Actor akActor, ActorBase akBase, Int aiOldCode)
+Int Function RaiderTierCodeFor(Actor akActor, ActorBase akBase, String asShown, Int aiOldCode)
     If !akActor || !akBase || aiOldCode <= 0
         Return 0
     EndIf
     String baseName = akBase.GetName()
-    If !Has(baseName, "Raider") || Has(baseName, "Boss")
+    String label = baseName + " " + asShown
+    If !IsRaiderTierName(label) || (Has(baseName, "Raider") && Has(baseName, "Boss"))
         Return 0
     EndIf
     Int oldGroup = (aiOldCode - 1) / 1000
+    ; 0.3.0: also re-sort saved Raider-tier and legendary-tier names, so a
+    ; legendary Forged / Rust Devil and the Forged leader get their own pools.
+    Bool wasLegendary = oldGroup == G_LegendaryRaider || oldGroup == G_LegendaryPlain || (oldGroup >= G_LegendaryMarauder && oldGroup <= G_LegendaryLunatic) || oldGroup == G_LegendaryForged || oldGroup == G_LegendaryRustDevil || oldGroup == G_LegendaryForgedBoss
+    Bool wasOrdinary = oldGroup == G_Plain || (oldGroup >= G_Raider && oldGroup <= G_Lunatic) || oldGroup == G_ForgedBoss
+    If !wasLegendary && !wasOrdinary
+        Return 0
+    EndIf
     Int newGroup = RaiderRank(akActor.GetLevel())
-    If oldGroup == G_LegendaryRaider
-        newGroup = LegendaryGroup(newGroup, True)
-    ElseIf oldGroup != G_Plain
+    If IsForgedBossName(label)
+        newGroup = G_ForgedBoss
+    EndIf
+    If wasLegendary
+        newGroup = LegendaryGroupFor(newGroup, label)
+    EndIf
+    If newGroup == oldGroup
         Return 0
     EndIf
     Int encoded = aiOldCode - 1
@@ -617,10 +738,9 @@ Int Function RaiderTierCodeFor(Actor akActor, ActorBase akBase, Int aiOldCode)
     If !target
         Return 0
     EndIf
-    ; Another Raider may already have claimed this same first-name index in
-    ; the new tier since the old version assigned it. Keep the name if free;
-    ; otherwise use the normal allocator, which prefers an unused name.
-    If target.GetCount() > 0 && target.Find(akActor) < 0
+    ; Alias counts are intentionally empty after one-shot assignment. Use
+    ; the bounded recent-code cache for collision avoidance during migration.
+    If WasRecentlyUsed(newCode) && target.Find(akActor) < 0
         Return RollCode(newGroup, akBase)
     EndIf
     Return newCode
@@ -690,7 +810,7 @@ Int Function NukaFactionCodeFor(Actor akActor, ActorBase akBase, Int aiOldCode)
     If !target
         Return 0
     EndIf
-    If target.GetCount() > 0 && target.Find(akActor) < 0
+    If WasRecentlyUsed(newCode) && target.Find(akActor) < 0
         Return RollCode(newGroup, akBase)
     EndIf
     Return newCode
@@ -724,7 +844,7 @@ Int Function TraderGuardCodeFor(Actor akActor, ActorBase akBase, String asShown,
     If !target
         Return 0
     EndIf
-    If target.GetCount() > 0 && target.Find(akActor) < 0
+    If WasRecentlyUsed(newCode) && target.Find(akActor) < 0
         Return RollCode(newGroup, akBase)
     EndIf
     Return newCode
@@ -734,6 +854,9 @@ EndFunction
 ; can use a generic/translated display label while the leveled base retains its
 ; role (notably "Caravan Guard" and "Trader").
 Int Function ClassifyActor(Actor akActor, ActorBase akBase, String asShown)
+    If IsForgedBossName(asShown) || (akBase && IsForgedBossName(akBase.GetName()))
+        Return G_ForgedBoss
+    EndIf
     Int baseGroup = -1
     If akBase
         baseGroup = Classify(akBase.GetName(), akActor.GetLevel())
@@ -776,32 +899,13 @@ Bool Function MoveSavedName(Actor akActor, Int aiOldCode, Int aiNewCode)
     Return False
 EndFunction
 
-Int Function SlotCount(Int aiCode)
-    RefCollectionAlias slot = SlotFor(aiCode)
-    If slot
-        Return slot.GetCount()
-    EndIf
-    Return -1   ; a missing alias is not a free name
-EndFunction
-
 Bool Function AddToSlot(Actor akActor, Int aiCode)
+    ; Kept as a validation helper for existing call sites. ForceName() performs
+    ; the temporary AddRef/RemoveRef transaction; aliases are never retained.
     If !akActor
         Return False
     EndIf
-    RefCollectionAlias slot = SlotFor(aiCode)
-    If !slot
-        Return False
-    EndIf
-    ; AddRef is void. Verify membership with Find instead of reporting success
-    ; merely because a quest and alias object existed.
-    If slot.Find(akActor) < 0
-        slot.AddRef(akActor)
-    EndIf
-    If slot.Find(akActor) < 0
-        Return False
-    EndIf
-    RegisterForRemoteEvent(akActor, "OnUnload")
-    Return True
+    Return SlotFor(aiCode) != None
 EndFunction
 
 ; Old groups 0..51 retain their original contiguous quest IDs. New Nuka-World
@@ -821,7 +925,7 @@ RefCollectionAlias Function SlotFor(Int aiCode)
     Int iGroup = c / 1000
     Int sex = (c % 1000) / 100
     Int index = c % 100
-    If iGroup > 61 || sex > 1 || index > 99
+    If iGroup > G_Last || sex > 1 || index > 99
         Return None
     EndIf
     Int questIndex = iGroup * 2 + sex
@@ -843,9 +947,31 @@ Bool Function ForceName(Actor akActor, Int aiCode)
     If !slot
         Return False
     EndIf
-    slot.RemoveRef(akActor)
+
+    ; Clear any legacy membership first, then apply the alias Display Name.
+    ; Every name alias has "Clear Names When Removed" OFF, so the reference
+    ; keeps the name after this temporary membership is released.
+    If slot.Find(akActor) >= 0
+        slot.RemoveRef(akActor)
+    EndIf
     slot.AddRef(akActor)
-    Return slot.Find(akActor) >= 0
+    If slot.Find(akActor) < 0
+        Return False
+    EndIf
+    String assignedName = akActor.GetDisplayName()
+    String expectedName = NameForCode(aiCode)
+    slot.RemoveRef(akActor)
+    If slot.Find(akActor) >= 0 || assignedName == "" || expectedName == ""
+        Return False
+    EndIf
+    If assignedName != expectedName && assignedName != "Legendary " + expectedName
+        Return False
+    EndIf
+    If akActor.GetDisplayName() != assignedName
+        Return False
+    EndIf
+    RememberNameCode(aiCode)
+    Return True
 EndFunction
 
 Function RemoveFromSlot(Actor akActor, Int aiCode)
@@ -875,9 +1001,9 @@ Bool Function CleanupDead(Actor a)
     Return True
 EndFunction
 
-; When an ordinary NPC's area unloads, release its alias membership and event
-; registration. Its saved name number remains on the actor so it can be restored
-; when it loads again; a cell reset can discard that changed-reference data.
+; Compatibility hook for remote OnUnload registrations saved by older builds.
+; New versions do not register individual NPCs. Existing listeners unregister
+; themselves on their next unload and release any legacy alias membership.
 Event ObjectReference.OnUnload(ObjectReference akSender)
     UnregisterForRemoteEvent(akSender, "OnUnload")
     Actor a = akSender as Actor
@@ -889,14 +1015,8 @@ Event ObjectReference.OnUnload(ObjectReference akSender)
         Return
     EndIf
     Unwatch(a)
-    ; Keep this handler cheap: many NPCs unload at once when you leave an area.
-    ; A settler (only actors with the workshop script can be one) keeps its
-    ; alias and name; nothing else to do. Saves made with 0.2.8 still have
-    ; settler listeners: each fires once more and is then gone.
-    If (a as WorkshopNPCScript) && IsSettler(a)
-        Return
-    EndIf
-    RemoveFromSlot(a, a.GetValue(_slotAV) as Int)
+    Int code = a.GetValue(_slotAV) as Int
+    RemoveFromSlot(a, code)
     Release(a)
 EndEvent
 
@@ -967,8 +1087,8 @@ Bool Function IsSettler(Actor akActor)
 EndFunction
 
 ; A settler keeps the name we already gave it (e.g. as a visitor), or rolls
-; ONE plain first name if it never had one of ours. Alias membership stays while
-; assigned; if dismissed, OnUnload releases it but retains the saved name code.
+; ONE plain first name if it never had one of ours. The alias is temporary;
+; the saved name code and retained display name carry the assignment.
 Bool Function KeepAsSettler(Actor akActor, ActorBase akBase, String asWhy)
     If !akActor || !akBase || !_slotAV || !_processed
         Return False
@@ -1000,10 +1120,8 @@ Bool Function KeepAsSettler(Actor akActor, ActorBase akBase, String asWhy)
         Return False
     EndIf
 
-    ; Only now is the assignment committed. Settlers keep the alias through
-    ; unloads, so drop the unload listener AddToSlot added; a dismissed settler
-    ; is picked up by Repair() the next time it loads.
-    UnregisterForRemoteEvent(akActor, "OnUnload")
+    ; Only now is the assignment committed. The display name survives the
+    ; temporary alias removal; no per-actor unload listener is needed.
     Unwatch(akActor)
     MarkProcessed(akActor)
     If DebugLog
@@ -1130,6 +1248,7 @@ Event OnTimer(Int aiTimerID)
             nextIn = ScanSettleInterval      ; new cell: look again once its NPCs have loaded
             _verifyNext = True
         EndIf
+        _scanBusy = nextIn != ScanIdleInterval
         _lastCell = here
         StartTimer(nextIn, ScanTimerID)
         Return
@@ -1168,7 +1287,7 @@ Int Function Classify(String asName, Int aiLevel)
     EndIf
 
     If Has(asName, "Gunner")
-        Return GunnerRank(aiLevel)
+        Return GunnerGroupFor(asName, aiLevel)
     EndIf
 
     ; NukaFactionGroupFor() resolves the known faction labels (and checks real
@@ -1184,12 +1303,13 @@ Int Function Classify(String asName, Int aiLevel)
         Return G_Hubologist
     EndIf
 
-    ; Raider bosses keep their specific title. Ordinary Raiders receive a
-    ; level-based tier prefix; the tier names are intentionally distinct from
-    ; the vanilla variant names.
-    If IsRaiderName(asName) && Has(asName, "Boss")
+    ; Raider bosses keep their specific title. Raiders, Forged and Rust Devils
+    ; share the level-based Raider tier pools; Trappers and Cultists stay plain.
+    If Has(asName, "Raider") && Has(asName, "Boss")
         Return G_RaiderBoss
-    ElseIf Has(asName, "Raider")
+    ElseIf IsForgedBossName(asName)
+        Return G_ForgedBoss
+    ElseIf IsRaiderTierName(asName)
         Return RaiderRank(aiLevel)
     EndIf
 
@@ -1243,7 +1363,7 @@ Int Function Classify(String asName, Int aiLevel)
     If Has(asName, "Child of Atom") || Has(asName, "Children Of Atom") || Has(asName, "Children of Atom") || Has(asName, "Zealot")
         Return G_Plain
     EndIf
-    If Has(asName, "Operator") || Has(asName, "Disciple") || Has(asName, "Pack ") || Has(asName, "Forged") || Has(asName, "Rust Devil") || Has(asName, "Trapper") || Has(asName, "Cultist")
+    If Has(asName, "Operator") || Has(asName, "Disciple") || Has(asName, "Pack ") || Has(asName, "Trapper") || Has(asName, "Cultist")
         Return G_Plain
     EndIf
     If Has(asName, "Resident") || Has(asName, "Settler") || Has(asName, "Visitor") || Has(asName, "Survivor") || Has(asName, "Refugee") || Has(asName, "Worker") || Has(asName, "Doctor") || Has(asName, "Bartender") || Has(asName, "Citizen") || Has(asName, "Scavenger") || Has(asName, "Traveler") || Has(asName, "Traveller") || Has(asName, "Drifter") || Has(asName, "Wastelander") || Has(asName, "Farmer") || Has(asName, "Harborm") || Has(asName, "Harborw") || Has(asName, "Mercenary") || Has(asName, "Ghoul")
@@ -1264,6 +1384,89 @@ Int Function RaiderRank(Int aiLevel)
         Return G_Psycho
     EndIf
     Return G_Lunatic
+EndFunction
+
+; 0.3.0: a Gunner keeps the rank its label states. The vanilla tiers are
+; Conscript, Private, Corporal, Sergeant, Lieutenant, Captain, Major, Colonel,
+; Brigadier, plus Commander bosses. Gunner Mercenaries (merchant escorts) are
+; guards, not ranked troops. Only a label with no rank word (plain "Gunner",
+; "Gunner Sniper", "Gunner Visitor"...) falls back to the level-based rank.
+Int Function GunnerGroupFor(String asName, Int aiLevel)
+    If Has(asName, "Mercenary")
+        Return G_Guard
+    ElseIf Has(asName, "Commander")
+        Return G_Commander
+    ElseIf Has(asName, "Brigadier")
+        Return G_Brigadier
+    ElseIf Has(asName, "Colonel")
+        Return G_Colonel
+    ElseIf Has(asName, "Major")
+        Return G_Private + 5
+    ElseIf Has(asName, "Captain")
+        Return G_Private + 4
+    ElseIf Has(asName, "Lieutenant") || Has(asName, "Lt.")
+        Return G_Private + 3
+    ElseIf Has(asName, "Sergeant")
+        Return G_Private + 2
+    ElseIf Has(asName, "Corporal")
+        Return G_Private + 1
+    ElseIf Has(asName, "Private")
+        Return G_Private
+    ElseIf Has(asName, "Conscript")
+        Return G_Conscript
+    EndIf
+    Return GunnerRank(aiLevel)
+EndFunction
+
+; True for every name group a Gunner can have been given (any build).
+Bool Function IsGunnerGroup(Int aiGroup)
+    If aiGroup >= G_Private && aiGroup <= G_Private + 5
+        Return True
+    ElseIf aiGroup >= G_LegendaryFirst + 1 && aiGroup <= G_LegendaryFirst + 6
+        Return True
+    EndIf
+    Return aiGroup >= G_Conscript && aiGroup <= G_LegendaryCommander
+EndFunction
+
+Bool Function IsLegendaryGunnerGroup(Int aiGroup)
+    Return (aiGroup >= G_LegendaryFirst + 1 && aiGroup <= G_LegendaryFirst + 6) || (aiGroup >= G_LegendaryConscript && aiGroup <= G_LegendaryCommander)
+EndFunction
+
+; Save migration: earlier builds ranked Gunners by level only. Move a Gunner
+; whose saved rank differs from its label to the right rank, keeping its
+; first name when that name is free. Legendary stays legendary.
+Int Function GunnerCodeFor(Actor akActor, ActorBase akBase, String asShown, Int aiOldCode)
+    If !akActor || !akBase || aiOldCode <= 0
+        Return 0
+    EndIf
+    String label = akBase.GetName()
+    If !Has(label, "Gunner")
+        label = asShown
+        If !Has(label, "Gunner")
+            Return 0
+        EndIf
+    EndIf
+    Int oldGroup = (aiOldCode - 1) / 1000
+    If !IsGunnerGroup(oldGroup)
+        Return 0
+    EndIf
+    Int newGroup = GunnerGroupFor(label, akActor.GetLevel())
+    If IsLegendaryGunnerGroup(oldGroup)
+        newGroup = LegendaryGroup(newGroup, False)
+    EndIf
+    If newGroup == oldGroup
+        Return 0
+    EndIf
+    Int encoded = aiOldCode - 1
+    Int newCode = 1 + newGroup * 1000 + ((encoded % 1000) / 100) * 100 + encoded % 100
+    RefCollectionAlias target = SlotFor(newCode)
+    If !target
+        Return 0
+    EndIf
+    If WasRecentlyUsed(newCode) && target.Find(akActor) < 0
+        Return RollCode(newGroup, akBase)
+    EndIf
+    Return newCode
 EndFunction
 
 Int Function GunnerRank(Int aiLevel)
@@ -1301,6 +1504,30 @@ Int Function NameCount(Int aiGroup)
     Return 100   ; every group uses the full male or female list
 EndFunction
 
+; The message FormID sequence is contiguous even though the appended Nuka-World
+; name quests use a separate QUST range. Form.GetName() returns the alias text.
+String Function NameForCode(Int aiCode)
+    If aiCode <= 0
+        Return ""
+    EndIf
+    Int c = aiCode - 1
+    Int iGroup = c / 1000
+    Int sex = (c % 1000) / 100
+    Int index = c % 100
+    If iGroup > G_Last || sex > 1 || index > 99
+        Return ""
+    EndIf
+    Int messageID = 0x000880 + ((iGroup * 2 + sex) * 100) + index
+    If iGroup >= G_LegendaryForged
+        messageID = 0x005000 + (((iGroup - G_LegendaryForged) * 2 + sex) * 100) + index
+    EndIf
+    Message nameMessage = Game.GetFormFromFile(messageID, PluginName) as Message
+    If nameMessage
+        Return nameMessage.GetName()
+    EndIf
+    Return ""
+EndFunction
+
 ; Legendary version of a group: "Legendary Raider Max", "Legendary Boss Max",
 ; "Legendary Sergeant Ava", "Legendary Dr. Mia", ...
 Int Function LegendaryGroup(Int aiGroup, Bool abRaider)
@@ -1324,6 +1551,16 @@ Int Function LegendaryGroup(Int aiGroup, Bool abRaider)
         Return G_LegendaryHubologist
     ElseIf aiGroup == G_Trader
         Return G_LegendaryTrader
+    ElseIf aiGroup == G_Conscript
+        Return G_LegendaryConscript
+    ElseIf aiGroup == G_Colonel
+        Return G_LegendaryColonel
+    ElseIf aiGroup == G_Brigadier
+        Return G_LegendaryBrigadier
+    ElseIf aiGroup == G_Commander
+        Return G_LegendaryCommander
+    ElseIf aiGroup == G_ForgedBoss
+        Return G_LegendaryForgedBoss
     ElseIf aiGroup == G_Plain
         If abRaider
             Return G_LegendaryRaider
@@ -1337,8 +1574,32 @@ Int Function LegendaryGroup(Int aiGroup, Bool abRaider)
     Return aiGroup
 EndFunction
 
+; Legendary group with faction names: a legendary Forged or Rust Devil is
+; "Legendary Forged/Rust Devil <name>" at every level, not a Raider tier.
+Int Function LegendaryGroupFor(Int aiGroup, String asLabel)
+    If aiGroup == G_ForgedBoss
+        Return G_LegendaryForgedBoss
+    EndIf
+    If aiGroup == G_Plain || (aiGroup >= G_Raider && aiGroup <= G_Lunatic)
+        If Has(asLabel, "Rust Devil")
+            Return G_LegendaryRustDevil
+        ElseIf Has(asLabel, "Forged")
+            Return G_LegendaryForged
+        EndIf
+    EndIf
+    Return LegendaryGroup(aiGroup, IsRaiderName(asLabel))
+EndFunction
+
+Bool Function IsForgedBossName(String asName)
+    Return Has(asName, "Forged") && (Has(asName, "Leader") || Has(asName, "Forged Boss"))
+EndFunction
+
+Bool Function IsRaiderTierName(String asName)
+    Return Has(asName, "Raider") || Has(asName, "Forged") || Has(asName, "Rust Devil")
+EndFunction
+
 Bool Function IsRaiderName(String asName)
-    Return Has(asName, "Raider") || Has(asName, "Operator") || Has(asName, "Disciple") || Has(asName, "Pack ") || Has(asName, "Forged") || Has(asName, "Rust Devil")
+    Return IsRaiderTierName(asName) || Has(asName, "Operator") || Has(asName, "Disciple") || Has(asName, "Pack ")
 EndFunction
 
 ; Wide mode fallback: human or ghoul race (creatures and robots never match).

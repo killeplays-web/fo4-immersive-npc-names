@@ -67,3 +67,53 @@ tier pools; Trappers and Cultists remain plain-name groups. Existing Nuka-World 
 gang-specific groups before ordinary Raider level-tier migration. Generic Traders and previously missed Caravan Guards can
 move from old plain-name slots to their role pools while retaining their current
 first name and sex when the destination code has not been used recently.
+
+
+## 0.3.0: one-shot names, bounded scanning, real Gunner ranks (ESP changed)
+
+Combines the repair branch's one-shot alias design with the 0.2.9 load fix.
+
+1. One-shot aliases: the controller adds an NPC to its name alias, checks the
+   NPC shows the expected name, then removes it. All 12,400 name aliases have
+   "Clear Names When Removed" off, so the name stays on the reference. No NPC
+   is kept in an alias and no per-NPC `OnUnload` listener is registered.
+   Listeners saved by older builds unregister themselves on their next unload.
+2. Verify passes no longer re-run the alias transaction for NPCs that already
+   show our name. Only an NPC an older build left inside an alias gets the
+   one-shot pass, which releases the membership.
+3. Scan pacing from 0.2.9: busy passes every 1 s, up to 16 new NPCs and 32
+   inspected references per pass (0.2.8: 0.25 s / 48 / 128). The 0.2.8 values
+   flooded the Papyrus VM in a real log (157 queued calls).
+4. Kept from the repair branch: recent-name cache (128 codes) for duplicate
+   avoidance, Forged and Rust Devils in the Raider level tiers (with save
+   migration), and another mod's custom name taking priority on restore.
+
+5. Gunners keep the rank their label states (Conscript, Private, Corporal,
+   Sergeant, Lieutenant, Captain, Major, Colonel, Brigadier, Commander) instead
+   of a level guess. 0.2.8 ranked every Gunner by level alone. New name pools:
+   Conscript, Colonel, Brigadier, Commander and their Legendary versions
+   (groups 62..69, appended: all 12,531 earlier plugin records are unchanged,
+   so saved names keep their meaning). Gunner Mercenaries (merchant escorts)
+   get the Guard prefix. Labels with no rank word ("Gunner", "Gunner Sniper",
+   "Gunner Visitor") still fall back to the level-based rank.
+   Save migration: an already-named Gunner whose saved rank differs from its
+   label moves to the right rank on the next repair pass, keeping its first
+   name when free; legendary stays legendary.
+
+6. Legendary Forged and Rust Devils keep their faction name at every level:
+   "Legendary Forged <name>" and "Legendary Rust Devil <name>" instead of a
+   legendary Raider tier. The Forged leader is "Forged Boss <name>" (legendary:
+   "Legendary Forged Boss <name>"). Ordinary Forged and Rust Devils keep the
+   level-based Raider tiers. New groups 70..73; their name messages use a
+   separate FormID block from 0x5000 because 0x880..0x3FFF is full. Saved
+   names re-sort on the next repair pass, keeping the first name when free.
+
+7. Scan order and pacing: arrival and backlog passes name the NPCs within
+   about 20 m first (up to 16, sharing the 32-reference budget), so the people
+   you can see are named in the first pass. Idle passes run every 2 s instead
+   of 4 s and skip already-handled NPCs with one call each, so they cost the
+   same as before.
+
+Needs in-game confirmation: that names survive alias removal, save/load and
+cell reloads. If a name reverts to the base label, the next verify pass
+re-applies it (one alias transaction for that NPC).

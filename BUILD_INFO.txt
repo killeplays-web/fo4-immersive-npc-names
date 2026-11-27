@@ -1,4 +1,4 @@
-Immersive NPC Names - build notes (current source: 0.2.8 Alpha)
+Immersive NPC Names - build notes (current source: 0.3.0 Alpha)
 =============================================
 Status: 0.2.8 repair branch prepared. The workflow regenerates the ESP,
 validates the plugin and alias flags, extracts imports/Base.zip, compiles the
