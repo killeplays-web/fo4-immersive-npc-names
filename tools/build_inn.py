@@ -86,7 +86,7 @@ for g, (tag, pm, pf, count) in enumerate(GROUPS):
             alias_subs += [
                 sub('ALCS', struct.pack('<I', i)), sub('ALMI', b'\0'),
                 sub('ALST', struct.pack('<I', i)), sub('ALID', z(f'{"MF"[sex]}_{first}')),
-                sub('FNAM', struct.pack('<I', 0x2 | 0x8 | 0x10 | 0x20000)),  # Optional, Allow Reuse, Allow Dead, Clear Names When Removed
+                sub('FNAM', struct.pack('<I', 0x2 | 0x8 | 0x10)),  # Optional, Allow Reuse, Allow Dead; retain Display Name after RemoveRef
                 sub('ALDN', struct.pack('<I', mid)), sub('VTCK', struct.pack('<I', 0)), sub('ALED', b'')]
         qvmad = (struct.pack('<hhH', 6, 2, 0) + struct.pack('<bH', 2, 0) + lenstr('')
                  + struct.pack('<H', len(picks)) + alias_vmad)
