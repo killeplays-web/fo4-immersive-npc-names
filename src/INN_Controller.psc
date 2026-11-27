@@ -6,9 +6,10 @@ Scriptname INN_Controller extends Quest
 ; prefix where it fits: "Guard Max", "Sergeant Ava", "Paladin Leo",
 ; "Marauder Nora", "Lunatic Max", "Operator Nora", "Disciple Max", or "Pack Ava".
 ;
-; How names are applied: like Marmo's Immersive Settlers. Each name is a
-; quest RefCollectionAlias with a Display Name. Adding an NPC to it renames
-; it; removing it restores the original name. No DLL renaming needed.
+; How names are applied: each name is a quest RefCollectionAlias with a Display
+; Name. The controller adds the NPC, verifies the assigned text, then removes
+; it immediately. "Clear Names When Removed" is off, so the display name stays
+; on the reference without a per-NPC OnUnload listener.
 ;
 ; How NPCs are found: the controller scans nearby ActorTypeNPC references.
 ; The player cloak / short effect is retained as a secondary path, but the scan
@@ -18,12 +19,11 @@ Scriptname INN_Controller extends Quest
 ; visitor spawns commonly carry these flags, and a display-name override does
 ; not alter their quest state. Unique NPCs are still excluded above.
 ;
-; Settlers (0.2.1): anyone living in one of your settlements (vanilla settlers and
+; Settlers: anyone living in one of your settlements (vanilla settlers and
 ; recruited Settlement Visitors 2 visitors) gets a persistent name. A visitor
 ; keeps the name it had before recruitment; a settler without one gets ONE plain
-; first-name roll, replacing another mod's recruit name. Alias membership remains
-; while assigned and is released on unload after dismissal; the saved name code
-; remains so the identity can be restored later.
+; first-name roll, replacing another mod's recruit name. Only the saved name code
+; remains after the temporary alias membership is released.
 ;
 ; Requires: F4SE (GetDisplayName/GetName), Baka Framework (StringUtil.Find),
 ; and the vanilla Base scripts when compiling (WorkshopNPCScript).
@@ -326,9 +326,14 @@ Bool Function Repair(Actor a)
 
     If IsSettler(a)
         ; Settlers retain their saved name code, not alias membership. Reapply
-        ; only if the display name reverted or the old slot is invalid.
-        If code <= 0 || !slot || IsStillBaseName(a, base, shown)
+        ; if another mod/base name displaced it; otherwise run a one-shot pass
+        ; to clean any alias membership left by an earlier build.
+        String settlerName = NameForCode(code)
+        If code <= 0 || !slot || settlerName == "" || (shown != settlerName && shown != "Legendary " + settlerName)
             Return KeepAsSettler(a, base, "repair")
+        EndIf
+        If AddToSlot(a, code) && !ForceName(a, code)
+            Return False
         EndIf
         RememberNameCode(code)
         Return False
@@ -363,6 +368,11 @@ Bool Function Repair(Actor a)
     If code > 0 && slot
         String expected = NameForCode(code)
         If expected != "" && (shown == expected || shown == "Legendary " + expected)
+            ; Strip any alias membership serialized by a previous build while
+            ; preserving the now-permanent reference display name.
+            If AddToSlot(a, code) && !ForceName(a, code)
+                return False
+            EndIf
             RememberNameCode(code)
             Return False
         EndIf
@@ -376,6 +386,10 @@ Bool Function Repair(Actor a)
             EndIf
             Return False
         EndIf
+        ; A different mod's custom name has priority. Remove any legacy alias
+        ; entry without clearing that current display name.
+        RemoveFromSlot(a, code)
+        RememberNameCode(code)
     EndIf
 
     ; Compatibility repair for 0.2.4 and earlier: those versions marked an
@@ -491,9 +505,17 @@ Function Consider(Actor akActor)
             Debug.Trace("[INN] ERROR: could not restore saved name slot " + saved + " for " + akActor + "; will retry")
             Return
         EndIf
-        If IsStillBaseName(akActor, base, shown) && !ForceName(akActor, saved)
-            Debug.Trace("[INN] ERROR: could not reapply saved name slot " + saved + " for " + akActor + "; will retry")
-            Return
+        String expectedSaved = NameForCode(saved)
+        Bool alreadyOurName = expectedSaved != "" && (shown == expectedSaved || shown == "Legendary " + expectedSaved)
+        If IsStillBaseName(akActor, base, shown) || alreadyOurName
+            If !ForceName(akActor, saved)
+                Debug.Trace("[INN] ERROR: could not reapply saved name slot " + saved + " for " + akActor + "; will retry")
+                Return
+            EndIf
+        Else
+            ; A different mod's custom name has priority; remove legacy alias
+            ; membership but leave its current display name alone.
+            RemoveFromSlot(akActor, saved)
         EndIf
         RememberNameCode(saved)
         MarkProcessed(akActor)
@@ -806,14 +828,6 @@ Bool Function MoveSavedName(Actor akActor, Int aiOldCode, Int aiNewCode)
         Debug.Trace("[INN] ERROR: name-group migration and prior-slot restore failed for " + akActor + "; saved code remains " + aiOldCode)
     EndIf
     Return False
-EndFunction
-
-Int Function SlotCount(Int aiCode)
-    RefCollectionAlias slot = SlotFor(aiCode)
-    If slot
-        Return slot.GetCount()
-    EndIf
-    Return -1   ; a missing alias is not a free name
 EndFunction
 
 Bool Function AddToSlot(Actor akActor, Int aiCode)
