@@ -1,11 +1,10 @@
 Immersive NPC Names - build notes (current source: 0.2.8 Alpha)
 =============================================
-Status: 0.2.8 scripts and ESP rebuilt; Papyrus compilation and in-game testing
-were not available in this environment.
-The current plugin is reproducible from tools/build_inn.py and is checked by
-tools/validate_inn.py: all 124 name quests, 12,400 aliases and 12,400 display-name
-links resolve, and the ESP carries exactly the two intended script attachments.
-Please still open ImmersiveNPCNames.esp in xEdit and run "Check for Errors".
+Status: 0.2.8 repair branch prepared. The workflow regenerates the ESP,
+validates the plugin and alias flags, extracts imports/Base.zip, compiles the
+two Papyrus scripts with Caprica and packages the install artifact. Check the
+branch's Actions run for the current compile result before installing. In-game
+testing and xEdit "Check for Errors" remain outstanding.
 
 Compile (F4SE .psc before vanilla; Baka for StringUtil):
   The GitHub workflow copies imports/Base, imports/Libs, imports/F4SE and src
@@ -248,3 +247,33 @@ Static audit scope: the supplied archive has no `.fos` save. The plugin has 104 
 7. Rebuilt and validated: 124 name-pool quests, 12,400 aliases, 12,400 linked
    messages, zero orphan messages, and exactly two script attachments. The
    Papyrus sources were not compiled and the mod was not tested in-game here.
+
+
+0.2.8 repair branch: one-shot display-name aliases
+--------------------------------------------------
+1. All 12,400 name aliases now omit the "Clear Names When Removed" FNAM flag.
+   The controller temporarily adds an NPC to the selected alias, verifies that
+   the alias produced the exact expected display string, then removes the actor.
+   The display name should remain on the reference after RemoveRef.
+2. New NPCs no longer receive individual OnUnload registrations. A compatibility
+   handler unregisters listeners saved by older builds when those actors next
+   unload; scanned actors also have their legacy listener removed.
+3. Ordinary NPCs and settlers both use the one-shot alias transaction. The
+   INN_NameSlot actor value retains the selected group/sex/index for repair if
+   another mod or a cell reset changes the visible name. The existing controller
+   quest, effect script, plugin identity, old FormIDs and name-group IDs remain.
+4. Since one-shot aliases are empty after assignment, alias GetCount() cannot
+   track active name usage. The allocator now uses a 128-entry recent-name cache
+   to reduce immediate repeats. It is not a persistent uniqueness registry:
+   duplicates can recur after rollover or loading a save. Raider-tier, Nuka
+   faction, Trader and Guard migration use the same recent-code check when
+   preserving an old first name.
+5. Forged and Rust Devils join the level-based Raider/Marauder/Psycho/Lunatic
+   tiers. Trappers and Cultists remain plain-name groups. Nuka faction routing
+   still runs before generic Raider tier migration.
+6. The workflow expands the checked-in imports/Base.zip before compilation.
+   The validator also checks every alias FNAM, fails if Clear Names When Removed
+   is enabled, and checks that new per-NPC OnUnload registrations are absent.
+7. No Fallout 4 save was supplied. Compilation/validator results do not prove
+   in-game persistence, cell-reset behavior, SV2 recruitment interaction or
+   Papyrus performance in a live save. Those still require an in-game test.
