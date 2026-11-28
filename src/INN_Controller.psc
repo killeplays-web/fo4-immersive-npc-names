@@ -608,6 +608,9 @@ Function Consider(Actor akActor)
         iGroup = G_Minutemen
     EndIf
     If iGroup == -1
+        If DebugLog
+            Debug.Trace("[INN] unclassified label '" + shown + "' (base '" + base.GetName() + "', level " + akActor.GetLevel() + ") -> plain name; add a rule in Classify() if it should get a prefix")
+        EndIf
         iGroup = G_Plain   ; wide mode: any other generic human or ghoul gets a plain name
     EndIf
     If iGroup >= 0 && Has(shown, "Legendary")
