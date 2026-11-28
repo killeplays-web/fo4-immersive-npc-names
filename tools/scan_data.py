@@ -214,14 +214,22 @@ def write_protected(unmatched) -> None:
     (one generic label per line, case-insensitive; '#' comments). Names that
     already match a Classify() rule are never listed: they stay dynamic."""
     generic = set()
+    if not GENERIC_FILE.exists():
+        GENERIC_FILE_FALLBACK = Path(__file__).with_name("generic_names.txt")
     if GENERIC_FILE.exists():
         generic = {l.strip().lower() for l in GENERIC_FILE.read_text(encoding="utf-8").splitlines()
                    if l.strip() and not l.startswith("#")}
     names = sorted({n for n, *_ in unmatched if n.lower() not in generic and "|" not in n and '"' not in n},
                    key=str.lower)
-    PROTECTED_FILE.write_text("\n".join(names) + "\n", encoding="utf-8")
-    src = CONTROLLER.read_text(encoding="utf-8")
     literal = "|" + "|".join(names) + "|" if names else "|"
+    out = PROTECTED_FILE if PROTECTED_FILE.parent.is_dir() else Path.cwd() / "protected_names.txt"
+    out.write_text("\n".join(names) + "\n", encoding="utf-8")
+    if not CONTROLLER.exists():
+        print(f"\nProtected {len(names)} authored names -> {out}\n"
+              f"INN_Controller.psc not found next to this script (run it from the repo's tools folder to update it "
+              f"automatically). Send me {out.name} and I will apply it.")
+        return
+    src = CONTROLLER.read_text(encoding="utf-8")
     new, count = re.subn(r'(?s)(; BEGIN PROTECTED NAMES[^\n]*\n).*?(; END PROTECTED NAMES)',
                          lambda m: f'{m.group(1)}String Property ProtectedNames = "{literal}" AutoReadOnly Hidden\n{m.group(2)}',
                          src)
