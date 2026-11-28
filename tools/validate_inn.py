@@ -372,6 +372,9 @@ def main() -> int:
                                   ("aiLevel < 9", "aiLevel < 21", "aiLevel < 30", "Return G_Lunatic")):
         errors.append("RaiderRank() no longer matches the documented 9/21/30 level thresholds")
     errors.extend(check_classification(controller_source))
+    if not re.search(r'(?m)^String Property ProtectedNames = "\|[^"\n]*" AutoReadOnly Hidden$', controller_source) \
+            or "IsProtectedName(shown)" not in controller_source:
+        errors.append("protected authored-name list/check is missing or malformed")
     if Counter(scripts) != Counter({("INN_Controller", 0x01000800): 1, ("INN_ApplyEffect", 0x01000802): 1}):
         errors.append(f"unexpected ESP VMAD script attachments/hosts: {scripts}")
     source_names = set()

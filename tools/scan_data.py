@@ -17,6 +17,7 @@ runtime are not visible here: the log's "unclassified label" lines cover those.
 from __future__ import annotations
 
 import argparse
+import re
 import struct
 import sys
 import zlib
@@ -202,10 +203,43 @@ def parse(path: Path) -> Plugin:
     return p
 
 
+ROOT = Path(__file__).resolve().parents[1]
+GENERIC_FILE = ROOT / "tools" / "generic_names.txt"
+PROTECTED_FILE = ROOT / "tools" / "protected_names.txt"
+CONTROLLER = ROOT / "src" / "INN_Controller.psc"
+
+
+def write_protected(unmatched) -> None:
+    """Protect every unmatched name except those listed in tools/generic_names.txt
+    (one generic label per line, case-insensitive; '#' comments). Names that
+    already match a Classify() rule are never listed: they stay dynamic."""
+    generic = set()
+    if GENERIC_FILE.exists():
+        generic = {l.strip().lower() for l in GENERIC_FILE.read_text(encoding="utf-8").splitlines()
+                   if l.strip() and not l.startswith("#")}
+    names = sorted({n for n, *_ in unmatched if n.lower() not in generic and "|" not in n and '"' not in n},
+                   key=str.lower)
+    PROTECTED_FILE.write_text("\n".join(names) + "\n", encoding="utf-8")
+    src = CONTROLLER.read_text(encoding="utf-8")
+    literal = "|" + "|".join(names) + "|" if names else "|"
+    new, count = re.subn(r'(?s)(; BEGIN PROTECTED NAMES[^\n]*\n).*?(; END PROTECTED NAMES)',
+                         lambda m: f'{m.group(1)}String Property ProtectedNames = "{literal}" AutoReadOnly Hidden\n{m.group(2)}',
+                         src)
+    if count != 1:
+        print("! could not find the PROTECTED NAMES block in INN_Controller.psc", file=sys.stderr)
+        return
+    CONTROLLER.write_text(new, encoding="utf-8")
+    print(f"\nProtected {len(names)} authored names -> tools/protected_names.txt and INN_Controller.psc "
+          f"({len(literal)} chars). Review the list; move generic labels into tools/generic_names.txt.")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("data", type=Path)
     ap.add_argument("--all", action="store_true", help="also list NPCs that classify normally")
+    ap.add_argument("--protect", action="store_true",
+                    help="write tools/protected_names.txt and update the protected-name list in "
+                         "src/INN_Controller.psc (unmatched, non-generic names keep their authored name)")
     ap.add_argument("--filter", default="", help="only show names/EDIDs containing this text")
     args = ap.parse_args()
     files = sorted((f for f in args.data.iterdir() if f.suffix.lower() in (".esm", ".esp", ".esl")),
@@ -256,6 +290,8 @@ def main() -> int:
             for name, rows in sorted(seen.items()):
                 plugs = sorted({r[0] for r in rows})
                 print(f"   {name!r} x{len(rows)}  e.g. {rows[0][1]} lvl {rows[0][2]}  [{', '.join(plugs)}]")
+    if args.protect:
+        write_protected(groups.get("PLAIN (unmatched)", []))
     if "PLAIN (unmatched)" in groups:
         print("\nThe PLAIN (unmatched) names get a first name but no prefix. Add a rule to Classify() "
               "(and ClassifyUncached keyword table) for any that should be an enemy/role type.")

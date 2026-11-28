@@ -1,0 +1,7 @@
+# Generic labels that should keep getting dynamic plain first names even though
+# no Classify() rule matches them. One per line, case-insensitive.
+Chem Addiict
+Chem Addict
+Hotel Guest
+Institute Division Head
+Child
