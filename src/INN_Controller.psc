@@ -143,6 +143,12 @@ Faction _hubologistFaction
 Quest _cachedNameQuest   ; one-entry cache: avoids repeated lookup inside a 100-name pool probe
 Int _cachedNameQuestIndex = -1
 Int[] _recentNameCodes
+; Small memo for Classify(): it is a pure function of (label, level) and a crowd
+; repeats the same few labels, so Has()'s case-insensitive fallback runs once.
+String[] _clsNames
+Int[] _clsLevels
+Int[] _clsGroups
+Int _clsCursor = 0
 Int _recentNameCursor
 Int _scanLogs           ; how many scan results were logged since the game loaded
 Cell _lastCell          ; the player's cell at the last scan
@@ -1281,6 +1287,30 @@ EndEvent
 ; Returns the name group for a base name, -1 if unknown (wide mode may still
 ; give a plain name), or -2 to never rename.
 Int Function Classify(String asName, Int aiLevel)
+    If _clsNames == None || _clsNames.Length != 16
+        _clsNames = new String[16]
+        _clsLevels = new Int[16]
+        _clsGroups = new Int[16]
+        _clsCursor = 0
+    EndIf
+    Int i = 0
+    While i < 16
+        If _clsNames[i] != "" && _clsLevels[i] == aiLevel && _clsNames[i] == asName
+            Return _clsGroups[i]
+        EndIf
+        i += 1
+    EndWhile
+    Int result = ClassifyUncached(asName, aiLevel)
+    If asName != ""
+        _clsNames[_clsCursor] = asName
+        _clsLevels[_clsCursor] = aiLevel
+        _clsGroups[_clsCursor] = result
+        _clsCursor = (_clsCursor + 1) % 16
+    EndIf
+    Return result
+EndFunction
+
+Int Function ClassifyUncached(String asName, Int aiLevel)
     ; Never: synths, coursers, ferals, super mutants
     If Has(asName, "Synth") || Has(asName, "Courser") || Has(asName, "Feral") || Has(asName, "Super Mutant") || Has(asName, "Supermutant")
         Return -2   ; never, not even in wide mode
@@ -1626,10 +1656,14 @@ Bool Function Has(String asText, String asWord)
     If wl <= 0 || last < 0
         Return False
     EndIf
+    ; Only build a substring where the first letter matches (== ignores case).
+    String first = StringUtil.GetNthCharacter(asWord, 0)
     Int i = 0
     While i <= last
-        If StringUtil.Substring(asText, i, wl) == asWord
-            Return True
+        If StringUtil.GetNthCharacter(asText, i) == first
+            If StringUtil.Substring(asText, i, wl) == asWord
+                Return True
+            EndIf
         EndIf
         i += 1
     EndWhile

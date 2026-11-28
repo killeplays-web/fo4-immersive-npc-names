@@ -116,6 +116,41 @@ def parse_vmad_scripts(payload: bytes) -> list[str]:
     return found
 
 
+def check_classification(src: str) -> list[str]:
+    """Run the Papyrus Classify() rules on sample labels (case-insensitive Has).
+
+    A tiny interpreter for the straight-line `If Has(...)` / `Return G_x` rules
+    would be fragile, so this mirrors the ordered keyword table instead and
+    checks the source still contains each rule in the required order.
+    """
+    errs = []
+    body = re.search(r"(?ms)^Int Function ClassifyUncached\(.*?^EndFunction", src)
+    if not body:
+        return ["ClassifyUncached() is missing (Classify() must be memoized wrapper)"]
+    text = body.group(0)
+    order = ['"Gunner"', '"Operator"', '"Hubologist"', 'IsForgedBossName(asName)', 'IsRaiderTierName(asName)',
+             '"Scientist"', '"Paladin"', '"Minutem"', '"Trader"', '"Resident"']
+    pos = -1
+    for token in order:
+        idx = text.find(token)
+        if idx < 0 or idx < pos:
+            errs.append(f"Classify rule {token} missing or out of order")
+        pos = max(pos, idx)
+    has = re.search(r"(?ms)^Bool Function Has\(.*?^EndFunction", src)
+    if not has or "StringUtil.Substring" not in has.group(0) or "==" not in has.group(0):
+        errs.append("Has() must fall back to a case-insensitive (==) substring comparison")
+    tier = re.search(r"(?m)^Bool Function IsRaiderTierName\(.*\n\s*Return (.*)$", src)
+    labels = {"Raider Scum": "Raider", "Legendary Raider Waster": "Raider", "Raider Survivalist": "Raider",
+              "Forged Brute": "Forged", "Rust Devil Scavver": "Rust Devil"}
+    if not tier:
+        errs.append("IsRaiderTierName() missing")
+    else:
+        for label, word in labels.items():
+            if f'"{word}"' not in tier.group(1):
+                errs.append(f"sample label {label!r} would not match IsRaiderTierName")
+    return errs
+
+
 def main() -> int:
     if not PLUGIN.is_file():
         print(f"ERROR: plugin missing: {PLUGIN}", file=sys.stderr)
@@ -334,6 +369,7 @@ def main() -> int:
     if not raider_rank or not all(token in raider_rank.group(1) for token in
                                   ("aiLevel < 9", "aiLevel < 21", "aiLevel < 30", "Return G_Lunatic")):
         errors.append("RaiderRank() no longer matches the documented 9/21/30 level thresholds")
+    errors.extend(check_classification(controller_source))
     if Counter(scripts) != Counter({("INN_Controller", 0x01000800): 1, ("INN_ApplyEffect", 0x01000802): 1}):
         errors.append(f"unexpected ESP VMAD script attachments/hosts: {scripts}")
     source_names = set()
