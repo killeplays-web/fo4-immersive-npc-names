@@ -1612,8 +1612,28 @@ Bool Function IsPersonRace(Actor akActor)
     Return n == "Human" || n == "Ghoul"
 EndFunction
 
+; Case-insensitive substring test. StringUtil.Find is case-sensitive, and the
+; Papyrus VM interns string literals case-insensitively, so a literal such as
+; "Raider" can silently take another casing (e.g. "raider") and then fail to
+; match "Raider Scum". Papyrus == on strings ignores case, so fall back to
+; comparing substrings with it.
 Bool Function Has(String asText, String asWord)
-    Return StringUtil.Find(asText, asWord) >= 0
+    If StringUtil.Find(asText, asWord) >= 0
+        Return True
+    EndIf
+    Int wl = StringUtil.GetLength(asWord)
+    Int last = StringUtil.GetLength(asText) - wl
+    If wl <= 0 || last < 0
+        Return False
+    EndIf
+    Int i = 0
+    While i <= last
+        If StringUtil.Substring(asText, i, wl) == asWord
+            Return True
+        EndIf
+        i += 1
+    EndWhile
+    Return False
 EndFunction
 
 ; Lets a released living actor be named again (same name) when it reloads.
