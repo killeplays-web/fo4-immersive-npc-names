@@ -49,7 +49,9 @@ def gunner_group(name: str, level: int) -> str:
 
 def classify(name: str, level: int) -> str | None:
     """Return group label, 'NEVER' or None (= plain name)."""
-    if any_has(name, "Synth", "Courser", "Feral", "Super Mutant", "Supermutant"):
+    if any_has(name, "Synth", "Courser", "Feral", "Super Mutant", "Supermutant",
+               "Glowing One", "Glowing Corpse", "Glowing Reveler", "Rotting Corpse", "Plutonium One",
+               "Quantum One", "Mold Entity", "Spore Carrier"):
         return "NEVER"
     if has(name, "Gunner"):
         return gunner_group(name, level)

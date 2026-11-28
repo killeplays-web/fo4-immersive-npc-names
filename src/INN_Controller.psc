@@ -1318,6 +1318,11 @@ Int Function ClassifyUncached(String asName, Int aiLevel)
     If Has(asName, "Synth") || Has(asName, "Courser") || Has(asName, "Feral") || Has(asName, "Super Mutant") || Has(asName, "Supermutant")
         Return -2   ; never, not even in wide mode
     EndIf
+    ; Mod-added feral ghouls and creatures carry the Ghoul race but not the
+    ; word "Feral" ("Glowing One", "Rotting Corpse", "Plutonium One"...).
+    If Has(asName, "Glowing One") || Has(asName, "Glowing Corpse") || Has(asName, "Glowing Reveler") || Has(asName, "Rotting Corpse") || Has(asName, "Plutonium One") || Has(asName, "Quantum One") || Has(asName, "Mold Entity") || Has(asName, "Spore Carrier")
+        Return -2
+    EndIf
 
     If Has(asName, "Gunner")
         Return GunnerGroupFor(asName, aiLevel)
