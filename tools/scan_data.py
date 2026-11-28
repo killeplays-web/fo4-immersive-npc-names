@@ -55,6 +55,13 @@ def classify(name: str, level: int) -> str | None:
         return "NEVER"
     if has(name, "Gunner"):
         return gunner_group(name, level)
+    if has(name, "Enclave"):
+        for word, grp in (("Major", "Major"), ("Captain", "Captain"), ("Lieutenant", "Lieutenant"),
+                          ("Sergeant", "Sergeant"), ("Corporal", "Corporal"), ("Private", "Private")):
+            if has(name, word):
+                return "Enclave " + grp
+        ranks = ["Private", "Corporal", "Sergeant", "Lieutenant", "Captain", "Major"]
+        return "Enclave " + ranks[0 if level < 8 else 1 if level < 15 else 2 if level < 22 else 3 if level < 30 else 4 if level < 40 else 5]
     for word, grp in (("Operator", "Operator"), ("Disciple", "Disciple"), ("Pack", "Pack"),
                       ("Hubologist", "Hubologist")):
         if has(name, word):

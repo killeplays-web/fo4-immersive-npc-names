@@ -124,7 +124,10 @@ Int Property G_LegendaryForged = 70 AutoReadOnly Hidden
 Int Property G_LegendaryRustDevil = 71 AutoReadOnly Hidden
 Int Property G_ForgedBoss = 72 AutoReadOnly Hidden
 Int Property G_LegendaryForgedBoss = 73 AutoReadOnly Hidden
-Int Property G_Last = 73 AutoReadOnly Hidden
+; 0.3.1: Enclave ranks follow the Gunner ladder: 74..79 Private..Major, legendary 80..85
+Int Property G_EnclavePrivate = 74 AutoReadOnly Hidden
+Int Property G_LegendaryEnclavePrivate = 80 AutoReadOnly Hidden
+Int Property G_Last = 85 AutoReadOnly Hidden
 
 ; Alpha diagnostics: every decision is written to Papyrus.0.log as "[INN] ...".
 ; Set to False (and recompile) once names work.
@@ -1327,6 +1330,9 @@ Int Function ClassifyUncached(String asName, Int aiLevel)
     If Has(asName, "Gunner")
         Return GunnerGroupFor(asName, aiLevel)
     EndIf
+    If Has(asName, "Enclave")
+        Return EnclaveGroupFor(asName, aiLevel)
+    EndIf
 
     ; NukaFactionGroupFor() resolves the known faction labels (and checks real
     ; faction membership for ambiguous Raider/Gang labels). These text checks
@@ -1454,6 +1460,26 @@ Int Function GunnerGroupFor(String asName, Int aiLevel)
         Return G_Conscript
     EndIf
     Return GunnerRank(aiLevel)
+EndFunction
+
+; 0.3.1: "Enclave <Rank> <name>". A rank word in the label wins; otherwise the
+; same level ladder as Gunners. Ranks run Private..Major (6 groups).
+Int Function EnclaveGroupFor(String asName, Int aiLevel)
+    Int rank = GunnerRank(aiLevel) - G_Private
+    If Has(asName, "Major")
+        rank = 5
+    ElseIf Has(asName, "Captain")
+        rank = 4
+    ElseIf Has(asName, "Lieutenant") || Has(asName, "Lt.")
+        rank = 3
+    ElseIf Has(asName, "Sergeant")
+        rank = 2
+    ElseIf Has(asName, "Corporal")
+        rank = 1
+    ElseIf Has(asName, "Private")
+        rank = 0
+    EndIf
+    Return G_EnclavePrivate + rank
 EndFunction
 
 ; True for every name group a Gunner can have been given (any build).
@@ -1599,6 +1625,8 @@ Int Function LegendaryGroup(Int aiGroup, Bool abRaider)
         Return G_LegendaryCommander
     ElseIf aiGroup == G_ForgedBoss
         Return G_LegendaryForgedBoss
+    ElseIf aiGroup >= G_EnclavePrivate && aiGroup < G_LegendaryEnclavePrivate
+        Return aiGroup + 6
     ElseIf aiGroup == G_Plain
         If abRaider
             Return G_LegendaryRaider

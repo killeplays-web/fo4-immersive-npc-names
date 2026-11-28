@@ -72,8 +72,11 @@ GROUPS = ([('Plain', '', '', 100)]                                   # 0
              ('LegendaryForged', 'Legendary Forged', 'Legendary Forged', 100),           # 70
              ('LegendaryRustDevil', 'Legendary Rust Devil', 'Legendary Rust Devil', 100), # 71
              ('ForgedBoss', 'Forged Boss', 'Forged Boss', 100),                          # 72
-             ('LegendaryForgedBoss', 'Legendary Forged Boss', 'Legendary Forged Boss', 100)]) # 73
-assert len(GROUPS) == 74
+             ('LegendaryForgedBoss', 'Legendary Forged Boss', 'Legendary Forged Boss', 100)] # 73
+          # 0.3.1: Enclave ranks (level-based, same ladder as Gunners): 74..79, legendary 80..85
+          + [('Enclave' + r, 'Enclave ' + r, 'Enclave ' + r, 100) for r in RANKS]
+          + [('LegendaryEnclave' + r, 'Legendary Enclave ' + r, 'Legendary Enclave ' + r, 100) for r in RANKS])
+assert len(GROUPS) == 86
 # Name messages: groups 0..69 run contiguously from 0x880 and end below the
 # add-on quest block at 0x4000; groups 70+ use their own block from 0x5000.
 HIGH_GROUP, HIGH_MESG_BASE = 70, 0x5000

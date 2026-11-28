@@ -117,3 +117,13 @@ Combines the repair branch's one-shot alias design with the 0.2.9 load fix.
 Needs in-game confirmation: that names survive alias removal, save/load and
 cell reloads. If a name reverts to the base label, the next verify pass
 re-applies it (one alias transaction for that NPC).
+
+## Enclave prefix (0.3.1)
+
+Labels containing `Enclave` (Enclave Soldier, Hellfire Trooper, ...) get
+`Enclave <Rank> <name>`, e.g. "Enclave Major Ronald". A rank word in the label
+wins; otherwise the rank follows the same level ladder as Gunners (Private <8,
+Corporal <15, Sergeant <22, Lieutenant <30, Captain <40, Major 40+). Legendary
+versions are "Legendary Enclave <Rank> <name>". New groups 74..85; all earlier
+groups, FormIDs and saved name codes are unchanged. Rebuild the ESP with
+`python tools/build_inn.py tools/names.txt Data/ImmersiveNPCNames.esp`.

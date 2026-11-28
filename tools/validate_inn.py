@@ -128,7 +128,7 @@ def check_classification(src: str) -> list[str]:
     if not body:
         return ["ClassifyUncached() is missing (Classify() must be memoized wrapper)"]
     text = body.group(0)
-    order = ['"Gunner"', '"Operator"', '"Hubologist"', 'IsForgedBossName(asName)', 'IsRaiderTierName(asName)',
+    order = ['"Gunner"', '"Enclave"', '"Operator"', '"Hubologist"', 'IsForgedBossName(asName)', 'IsRaiderTierName(asName)',
              '"Scientist"', '"Paladin"', '"Minutem"', '"Trader"', '"Resident"']
     pos = -1
     for token in order:
@@ -199,7 +199,7 @@ def main() -> int:
     expected_signatures = {"TES4", "QUST", "KYWD", "MGEF", "SPEL", "AVIF", "MESG"}
     if set(by_sig) != expected_signatures:
         errors.append(f"unexpected plugin record signatures: {sorted(set(by_sig) ^ expected_signatures)}")
-    expected_group_count = 74   # 0.3.0: +8 Gunner ranks (62..69), +4 Forged/Rust Devil (70..73)
+    expected_group_count = 86   # 0.3.1: +12 Enclave (74..85); 0.3.0: +8 Gunner ranks (62..69), +4 Forged/Rust Devil (70..73)
     expected_quest_count = expected_group_count * 2
     expected_alias_count = expected_group_count * 2 * 100
     expected_record_count = 8 + expected_quest_count + expected_alias_count  # TES4 + 7 core forms + name quests + MESG
@@ -227,7 +227,9 @@ def main() -> int:
          "Trader", "LegendaryTrader",
          "Conscript", "Colonel", "Brigadier", "Commander",
          "LegendaryConscript", "LegendaryColonel", "LegendaryBrigadier", "LegendaryCommander",
-         "LegendaryForged", "LegendaryRustDevil", "ForgedBoss", "LegendaryForgedBoss"])
+         "LegendaryForged", "LegendaryRustDevil", "ForgedBoss", "LegendaryForgedBoss"]
+        + ["Enclave" + r for r in ("Private", "Corporal", "Sergeant", "Lieutenant", "Captain", "Major")]
+        + ["LegendaryEnclave" + r for r in ("Private", "Corporal", "Sergeant", "Lieutenant", "Captain", "Major")])
     if len(expected_name_tags) != expected_group_count:
         errors.append(f"validator group table has {len(expected_name_tags)} tags, expected {expected_group_count}")
     for group_id, tag in enumerate(expected_name_tags):
@@ -312,7 +314,7 @@ def main() -> int:
         "G_LegendaryConscript": 66, "G_LegendaryColonel": 67,
         "G_LegendaryBrigadier": 68, "G_LegendaryCommander": 69,
         "G_LegendaryForged": 70, "G_LegendaryRustDevil": 71, "G_ForgedBoss": 72,
-        "G_LegendaryForgedBoss": 73, "G_Last": 73,
+        "G_LegendaryForgedBoss": 73, "G_EnclavePrivate": 74, "G_LegendaryEnclavePrivate": 80, "G_Last": 85,
     }
     for name, value in expected_group_constants.items():
         if not re.search(rf"(?mi)^\s*Int Property {name} = {value}\b", controller_source):
