@@ -1,6 +1,6 @@
 Scriptname INN_Controller extends Quest
 
-; Immersive NPC Names 0.3.0 Alpha
+; Immersive NPC Names 0.3.2 Alpha
 ; Gives generic NPCs (guards, gunners, raiders, residents, Minutemen,
 ; Brotherhood, Railroad, Triggermen...) a first name, with a rank or role
 ; prefix where it fits: "Guard Max", "Sergeant Ava", "Paladin Leo",
@@ -12,8 +12,8 @@ Scriptname INN_Controller extends Quest
 ; on the reference without a per-NPC OnUnload listener.
 ;
 ; How NPCs are found: the controller scans nearby ActorTypeNPC references.
-; The player cloak / short effect is retained as a secondary path, but the scan
-; is authoritative. A reference is marked processed only after a stable skip or
+; The scanner is the sole discovery path; legacy cloak forms remain inert.
+; A reference is marked processed only after a stable skip or
 ; a verified name-slot assignment; transient failures stay eligible for retry.
 ; Non-unique essential/quest-flagged people remain eligible: radiant patrols and
 ; visitor spawns commonly carry these flags, and a display-name override does
@@ -159,6 +159,9 @@ Bool _verifyNext        ; next scan also re-checks NPCs we already looked at
 Bool _scanMore          ; current pass stopped before visiting the full nearby list
 Bool _scanBusy          ; arrival/backlog pass: look at the closest NPCs first
 Int _scanCursor         ; rotating index so a failed early NPC cannot starve later ones
+Int _verifyRemaining
+Int _verifySerial
+Bool _scanRunning
 
 Event OnQuestInit()
     Setup()
@@ -208,7 +211,8 @@ Function Setup()
     _scanCursor = 0
     _scanMore = False
     _lastCell = None
-    _verifyNext = True      ; after loading a save, re-check everyone around you once
+    _scanRunning = False
+    RequestVerify()
     _scanBusy = True
     If _npcKeyword
         StartTimer(0.5, ScanTimerID)
@@ -216,8 +220,8 @@ Function Setup()
         Debug.Trace("[INN] ERROR: ActorTypeNPC keyword not found: the NPC scan cannot run")
     EndIf
     Spell cloak = Game.GetFormFromFile(CloakAbilityID, PluginName) as Spell
-    If cloak && !player.HasSpell(cloak)
-        player.AddSpell(cloak, False)
+    If cloak && player.HasSpell(cloak)
+        player.RemoveSpell(cloak)
     EndIf
     If !cloak || !_processed || !_slotAV
         Debug.Trace("[INN] ERROR: forms not found. Was " + PluginName + " renamed?")
@@ -228,7 +232,7 @@ Function Setup()
         If firstNameQuest
             firstNameQuestRunning = firstNameQuest.IsRunning()
         EndIf
-        Debug.Trace("[INN] started 0.3.0: cloak=" + (cloak != None) + " playerHasCloak=" + (cloak != None && player.HasSpell(cloak)) + " keyword=" + (_processed != None) + " slotAV=" + (_slotAV != None) + " SV2=" + (_sv2Original != None) + " MinutemenFaction=" + (_minutemenFaction != None) + " NukaWorldFactions=" + (_disciplesFaction != None && _operatorsFaction != None && _packFaction != None && _hubologistFaction != None) + " nameQuestCache=" + (_cachedNameQuest != None) + " nameQuest0Running=" + firstNameQuestRunning)
+        Debug.Trace("[INN] started 0.3.2 scanner-only: cloak=" + (cloak != None) + " playerHasCloak=" + (cloak != None && player.HasSpell(cloak)) + " keyword=" + (_processed != None) + " slotAV=" + (_slotAV != None) + " SV2=" + (_sv2Original != None) + " MinutemenFaction=" + (_minutemenFaction != None) + " NukaWorldFactions=" + (_disciplesFaction != None && _operatorsFaction != None && _packFaction != None && _hubologistFaction != None) + " nameQuestCache=" + (_cachedNameQuest != None) + " nameQuest0Running=" + firstNameQuestRunning)
     EndIf
 EndFunction
 
@@ -258,42 +262,32 @@ EndFunction
 ; New location: scan now (a fresh StartTimer replaces the pending one).
 Event Actor.OnLocationChange(Actor akSender, Location akOldLoc, Location akNewLoc)
     If _npcKeyword
-        _verifyNext = True
-        _scanBusy = True
-        StartTimer(0.2, ScanTimerID)
+        RequestVerify()
+        If !_scanRunning
+            StartTimer(0.2, ScanTimerID)
+        EndIf
     EndIf
 EndEvent
+
+Function RequestVerify()
+    _verifySerial += 1
+    _verifyRemaining = 0
+    _verifyNext = True
+EndFunction
 
 ; Returns how many new NPCs were handled. With abVerify, NPCs we already looked
 ; at are re-checked too (settlers without our name, NPCs whose name dropped off).
 Int Function Scan(Bool abVerify)
     If !_npcKeyword || !_processed || !_slotAV
         _scanMore = False
-        If abVerify
-            _verifyNext = False
-        EndIf
         Return 0
     EndIf
-    Int handled = 0
-    Int repaired = 0
     Actor player = Game.GetPlayer()
-    ; 0.3.0: on arrival and backlog passes, name the NPCs right around you
-    ; first (the full list comes in engine order, not by distance). Idle
-    ; passes skip this: walk-ins come from far away.
-    Int visitedNear = 0
-    If _scanBusy
-        ObjectReference[] close = player.FindAllReferencesWithKeyword(_npcKeyword, ScanNearRadius)
-        If close
-            While visitedNear < close.Length && visitedNear < ScanNearMaxPerTick && handled < ScanMaxPerTick
-                Actor c = close[visitedNear] as Actor
-                If c && c != player && !c.HasKeyword(_processed) && !c.IsDead()
-                    Consider(c)
-                    handled += 1
-                EndIf
-                visitedNear += 1
-            EndWhile
-        EndIf
+    If !player
+        _scanMore = False
+        Return 0
     EndIf
+    Int verifySerial = _verifySerial
     ObjectReference[] near = player.FindAllReferencesWithKeyword(_npcKeyword, ScanRadius)
     Int found = 0
     If near
@@ -302,49 +296,51 @@ Int Function Scan(Bool abVerify)
     If found <= 0
         _scanCursor = 0
         _scanMore = False
-        If abVerify
+        If abVerify && verifySerial == _verifySerial
+            _verifyRemaining = 0
             _verifyNext = False
         EndIf
         Return 0
     EndIf
-
-    ; Do not always start at index 0. If the first few actors need a retry
-    ; (for example, their leveled base is not ready yet), later NPCs still get
-    ; their turn instead of being starved on every scan.
+    Int limit = found
+    If abVerify && _verifyRemaining > 0 && _verifyRemaining < found
+        limit = _verifyRemaining
+    EndIf
     Int startAt = _scanCursor
-    If startAt >= found
+    If startAt < 0 || startAt >= found
         startAt = 0
     EndIf
+    Int handled = 0
+    Int repaired = 0
     Int visited = 0
-    While visited < found && visited + visitedNear < ScanInspectMaxPerTick && handled < ScanMaxPerTick
+    While visited < limit && visited < ScanInspectMaxPerTick && handled + repaired < ScanMaxPerTick
         Int index = (startAt + visited) % found
         Actor a = near[index] as Actor
-        ; Non-verify passes skip already-handled NPCs with a single call.
-        If a && a != player && (abVerify || !a.HasKeyword(_processed))
-            If a.IsDead()
-                If abVerify && (a.HasKeyword(_processed) || (a.GetValue(_slotAV) as Int) > 0)
-                    If CleanupDead(a)
-                        repaired += 1
+        If a && a != player
+            Bool processed = a.HasKeyword(_processed)
+            If abVerify || !processed
+                If a.IsDead()
+                    If abVerify && (processed || (a.GetValue(_slotAV) as Int) > 0)
+                        If CleanupDead(a)
+                            repaired += 1
+                        EndIf
                     EndIf
+                ElseIf !processed
+                    Consider(a)
+                    handled += 1
+                ElseIf abVerify && Repair(a)
+                    repaired += 1
                 EndIf
-            ElseIf !a.HasKeyword(_processed)
-                Consider(a)
-                handled += 1
-            ElseIf abVerify && Repair(a)
-                repaired += 1
             EndIf
         EndIf
         visited += 1
     EndWhile
-    _scanMore = visited < found
-    If visited >= found
-        _scanCursor = 0
-    Else
-        _scanCursor = (startAt + visited) % found
+    _scanCursor = (startAt + visited) % found
+    If abVerify && verifySerial == _verifySerial
+        _verifyRemaining = limit - visited
+        _verifyNext = _verifyRemaining > 0
     EndIf
-    If abVerify
-        _verifyNext = _scanMore
-    EndIf
+    _scanMore = _verifyNext || handled + repaired >= ScanMaxPerTick
     If DebugLog && (handled > 0 || repaired > 0 || _scanLogs < 3)
         _scanLogs += 1
         Debug.Trace("[INN] scan: " + found + " NPCs within " + ScanRadius + ", " + handled + " new, " + repaired + " repaired (visited=" + visited + ", verify=" + abVerify + ")")
@@ -650,7 +646,6 @@ Function Consider(Actor akActor)
     Else
         RemoveFromSlot(akActor, code)
         UnregisterForRemoteEvent(akActor, "OnUnload")
-        akActor.SetValue(_slotAV, 0.0)
         Debug.Trace("[INN] ERROR: name slot " + code + " was not attached for '" + shown + "'; will retry")
     EndIf
 EndFunction
@@ -1010,14 +1005,14 @@ Bool Function CleanupDead(Actor a)
     UnregisterForRemoteEvent(a, "OnUnload")
     Unwatch(a)
     Int code = a.GetValue(_slotAV) as Int
-    RemoveFromSlot(a, code)
     If code > 0
-        a.SetValue(_slotAV, 0.0)
+        RefCollectionAlias slot = SlotFor(code)
+        If slot && slot.Find(a) >= 0
+            slot.RemoveRef(a)
+            Return True
+        EndIf
     EndIf
-    If _processed && a.HasKeyword(_processed)
-        a.RemoveKeyword(_processed)
-    EndIf
-    Return True
+    Return False
 EndFunction
 
 ; Compatibility hook for remote OnUnload registrations saved by older builds.
@@ -1036,7 +1031,6 @@ Event ObjectReference.OnUnload(ObjectReference akSender)
     Unwatch(a)
     Int code = a.GetValue(_slotAV) as Int
     RemoveFromSlot(a, code)
-    Release(a)
 EndEvent
 
 ; ---- Settlement Visitors 2 -------------------------------------------------
@@ -1258,17 +1252,25 @@ EndFunction
 
 Event OnTimer(Int aiTimerID)
     If aiTimerID == ScanTimerID
+        If _scanRunning
+            Return
+        EndIf
+        _scanRunning = True
+        Actor player = Game.GetPlayer()
+        If player
+            Cell here = player.GetParentCell()
+            If here != _lastCell
+                _lastCell = here
+                RequestVerify()
+            EndIf
+        EndIf
         Int handled = Scan(_verifyNext)
         Float nextIn = ScanIdleInterval
-        Cell here = Game.GetPlayer().GetParentCell()
         If handled >= ScanMaxPerTick || _scanMore
-            nextIn = ScanBusyInterval        ; more waiting: keep going
-        ElseIf here != _lastCell
-            nextIn = ScanSettleInterval      ; new cell: look again once its NPCs have loaded
-            _verifyNext = True
+            nextIn = ScanBusyInterval
         EndIf
         _scanBusy = nextIn != ScanIdleInterval
-        _lastCell = here
+        _scanRunning = False
         StartTimer(nextIn, ScanTimerID)
         Return
     EndIf

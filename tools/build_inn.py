@@ -155,8 +155,8 @@ def spel(fid, edid, typ, cast, target, effect, mag, dur, conds):
 mgef_apply = mgef(ID_MGEF_APPLY, 'INN_ApplyEffect', 'INN Apply', 'INN_ApplyEffect', 1, 1, 1)
 mgef_cloak = mgef(ID_MGEF_CLOAK, 'INN_CloakEffect', 'INN Cloak', None, 35, 0, 0, assoc=ID_SPEL_APPLY)
 spel_apply = spel(ID_SPEL_APPLY, 'INN_ApplySpell', 0, 1, 1, ID_MGEF_APPLY, 0.0, 5,
-                  [ctda(EQ, 0.0, F_HAS_KEYWORD, ID_KYWD), ctda(EQ, 0.0, F_GET_DEAD), ctda(EQ, 0.0, F_HAS_MAGIC_EFFECT, ID_MGEF_APPLY)])
-spel_cloak = spel(ID_SPEL_CLOAK, 'INN_CloakAbility', 4, 0, 0, ID_MGEF_CLOAK, 400.0, 0, [])
+                  [ctda(EQ, 0.0, F_HAS_KEYWORD, ID_KYWD), ctda(EQ, 0.0, F_GET_DEAD), ctda(EQ, 0.0, F_HAS_MAGIC_EFFECT, ID_MGEF_APPLY), ctda(EQ, 2.0, F_GET_DEAD)])
+spel_cloak = spel(ID_SPEL_CLOAK, 'INN_CloakAbility', 4, 0, 0, ID_MGEF_CLOAK, 400.0, 0, [ctda(EQ, 2.0, F_GET_DEAD)])
 
 groups = [group('KYWD', [kywd]), group('AVIF', [avif]), group('MGEF', [mgef_apply, mgef_cloak]), group('SPEL', [spel_apply, spel_cloak]),
           group('QUST', quests), group('MESG', mesgs)]

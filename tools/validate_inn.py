@@ -387,6 +387,25 @@ def main() -> int:
     if source_names != set(script_names):
         errors.append(f"source/ESP script mismatch: source={sorted(source_names)}, ESP={sorted(script_names)}")
 
+    for sig, fid, raw in records:
+        if sig == "SPEL" and fid in (0x01000803, 0x01000805):
+            if not any(tag == "CTDA" and len(payload) == 32 and payload[0] == 0
+                       and struct.unpack_from("<fH", payload, 4) == (2.0, 46)
+                       for tag, payload in iter_subrecords(raw)):
+                errors.append(f"legacy cloak spell {fid:#010x} must be permanently gated")
+    if "player.AddSpell(cloak" in controller_source or "player.RemoveSpell(cloak)" not in controller_source:
+        errors.append("legacy cloak migration missing")
+    dead = re.search(r"(?ms)^Bool Function CleanupDead\(.*?^EndFunction", controller_source)
+    if not dead or "SetValue(" in dead.group(0) or "RemoveKeyword(" in dead.group(0):
+        errors.append("death cleanup must preserve name state")
+    unload = re.search(r"(?ms)^Event ObjectReference\.OnUnload\(.*?^EndEvent", controller_source)
+    if not unload or "Release(" in unload.group(0) or "RemoveKeyword(" in unload.group(0):
+        errors.append("unload must preserve name state")
+    if "Consider(" in (SRC / "INN_ApplyEffect.psc").read_text(encoding="utf-8"):
+        errors.append("legacy effect must not perform naming")
+    if controller_source.count("FindAllReferencesWithKeyword(") != 1 or "_verifyRemaining = limit - visited" not in controller_source:
+        errors.append("scanner must use a single bounded rotating sweep")
+
     # All record FormIDs must be unique in this hand-built, un-overridden plugin.
     all_ids = [fid for sig, fid, _ in records if sig != "TES4"]
     duplicates = [fid for fid, n in Counter(all_ids).items() if n > 1]
